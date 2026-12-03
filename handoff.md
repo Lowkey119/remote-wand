@@ -202,6 +202,11 @@ herdr 深灶**没能对真 herdr 发过一次请求**：本机没装 `herdr` CLI
    `remote-wand_0.1.17_aarch64.dmg`（3.45 MiB）。
 还有一处只能用户处理：`sync-gitee` 作业缺仓库 secret `GITEE_TOKEN` 会 exit 2（设计如此，不重试），
 所以整条 run 仍会红——GitHub Release 有包，Gitee 那边要用户去加 secret。
+**v0.1.18 已 CI 复核**：GitHub Release 首次建出来，带 `remote-wand_0.1.18_aarch64.dmg`（3.44 MiB）
++ `remote-wand_0.1.18_x64.dmg`（3.52 MiB）+ 两份 SHA256SUMS；macOS 两条腿（ARM/Intel）都绿。
+Windows 与 Linux 两条腿仍红在 `tauri build`（这两平台本就未落地，见 Q5），
+`同步 Gitee Release` 缺 secret 红。GitHub API 匿名可读运行状态，但**读不到日志正文**（要登录），
+所以 Win/Linux 那两条的具体报错得用户登录了再看。
 
 ## 口径提醒
 
