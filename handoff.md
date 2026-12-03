@@ -153,4 +153,6 @@ herdr 深灶**没能对真 herdr 发过一次请求**：本机没装 `herdr` CLI
 ## 口径提醒
 
 - `docs/` 只留本地、不入库；队列唯一真相是 `docs/plans/队列.md`。
-- 版本号三处同步：`src-tauri/tauri.conf.json` + `src-tauri/Cargo.toml` + `ui/package.json`（另 `Cargo.lock`）。
+- 版本号三处同步：`src-tauri/tauri.conf.json` + `src-tauri/Cargo.toml` + `ui/package.json`（另 `Cargo.lock`、`ui/package-lock.json` 根版本）。
+- **发布 tag 要单独推**：`git push <remote> main --follow-tags` **不推轻量 tag**（`--follow-tags` 只管附注 tag），
+  之前 v0.1.6~v0.1.10 就是这么漏在双仓外的，本轮已补推。收尾一律 `git push <remote> --tags` 再 `git ls-remote --tags` 复核。
