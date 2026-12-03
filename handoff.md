@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-03
-- 当前版本：**v0.1.3**（`2a8a1cf`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.4**（`0fc71e7`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -27,7 +27,15 @@
   共享模式下多绑一键就多一次重复动作）。现存一份示例：`{"ok":{"double":{"kind":"openApp","name":"TextEdit"}}}`
   ——双击确认开 TextEdit，就是 S6 的物理复核入口。**这一段我没能亲验**（要人按一次遥控器）。
 
-## 真机事实（已核实，别重复调研）
+- **S7 授权体检**：`remote/perms.rs`（辅助功能 `AXIsProcessTrusted` + 输入监控 `IOHIDCheckAccess`，
+  各带「缺了会怎样」）+ 命令 `remote_perms` / `remote_perm_open`；启动缺项直接 warn 到日志。
+- **S6 手势→动作链路**：读线程读超时节拍驱动 `GestureTracker`，命中槽走 `actions::exec`。
+
+## 待用户拍板
+
+`docs/plans/待用户确认.md` **Q1**：orca / t3 / herdr 的 TUI 形态跑在终端里，前台 bundle id 是终端的，
+「前台是 orca」认不出来 → S5 已挪表尾 blocked。推荐先按终端 bundle id 落地换表机制，
+会话级识别随深灶片再补。
 
 - 本机已配对「小米蓝牙语音遥控器」= `0x2717:0x32B8`，固件 2671，走 BLE。
 - 一次按键实测会**三条重复日志**，根因是 BLE 设备的多个 HID 集合在 hidapi 里塌成同一路径；
@@ -43,13 +51,13 @@
 
 ## 下一步
 
-按计划队列（`docs/plans/队列.md`）取片：**S5 前台应用监听 + 按应用自动换映射表**
-（四张预置表 herdr / orca / t3 code / ghostty 兜底）。开工前读
-`~/myllm/llm-switch-code/src-tauri/src/services/remote/{frontapp,appfocus}.rs`
-只读参考前台应用探测口径，**不复制代码**；目标应用源码在 `~/myllm/{herdr,orca-upstream,t3code}`。
+S5 被 Q1 卡住（表尾 blocked），下一条可自主推进的是 **S8 设置界面骨架**：
+连接状态 + 实时按键流 + 授权体检 + 映射表编辑（含写盘）。它同时把 S2/S6/S7 已落地但
+只能看日志的部分变成用户能自己验的东西。开工前按 AGENTS.md 先过 impeccable 审查再进门禁。
+旧仓页面只读参考：`~/myllm/llm-switch-code/ui/src/pages/remote`。
 
-另记两笔欠账：① 独占模式 + 事件抑制账本（现在一直共享打开，绑了槽的键会「原生 + 动作」双份）；
-② 映射表编辑与写盘归 S8 设置界面。
+欠账两笔：① 独占模式 + 事件抑制账本（现在一直共享打开，绑了槽的键会「原生 + 动作」双份）；
+② 映射表编辑与写盘归 S8。
 
 ## 口径提醒
 
