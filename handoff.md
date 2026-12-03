@@ -120,6 +120,7 @@ Q1 前台身份的 B 级识别与预置表键位（S5 机制已落地）、Q2 �
 Q3 语音触发口径（S12，推荐长按 Mic = 注入「按住 Fn」，要先给 `inject` 加按下/松开分离、给映射加按住/松开时机）、
 Q4 电量要不要新引 BLE 中心依赖（S3b）、Q5 Windows/Linux 注入要不要盲写 + 跨编译门禁（S14/S15）。
 拍板后把队列行改回 pending 插回原优先级位即可。
+**本轮结论：队列里已无可自主推进的片**（S5 / S6b 已落地，剩下全等拍板）→ 交回 myplan 向用户发起新一轮需求问答。
 S3b 电量：旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
 （`ioreg -c IOHIDDevice -r` 里没有任何 battery 键），要新引 BLE 中心依赖（btleplug + tokio），开工前先确认口径。
 
