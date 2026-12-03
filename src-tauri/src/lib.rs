@@ -30,6 +30,21 @@ fn remote_perm_open(id: &str) -> Result<(), String> {
     remote::perms::open_settings(id)
 }
 
+/// 映射表原文 + 落盘位置（页面编辑器直读）。
+#[tauri::command]
+fn remote_mapping() -> remote::mapping::MappingFile {
+    remote::mapping::read_file()
+}
+
+/// 保存映射表：先校验再落盘，成功后热加载到运行中的通道。
+#[tauri::command]
+fn remote_mapping_save(raw: String, state: tauri::State<'_, RemoteState>) -> Result<usize, String> {
+    let map = remote::mapping::save_file(&raw)?;
+    let n = map.len();
+    (*state.inner()).set_map(map);
+    Ok(n)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -46,12 +61,14 @@ pub fn run() {
     }
 
     tauri::Builder::default()
-        .manage(RemoteState::default())
+        .manage(RemoteState::startup())
         .invoke_handler(tauri::generate_handler![
             ping,
             remote_status,
             remote_perms,
             remote_perm_open,
+            remote_mapping,
+            remote_mapping_save,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

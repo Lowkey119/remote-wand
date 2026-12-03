@@ -60,22 +60,61 @@ pub fn file() -> Option<std::path::PathBuf> {
 
 /// 生效表 = 内置表 + 文件覆盖。文件读不到就用内置表，读坏了要明说而不是静默用旧的。
 pub fn load() -> KeyMap {
-    let Some(path) = file() else {
+    let file = read_file();
+    if !file.exists {
         return builtin();
-    };
-    match std::fs::read_to_string(&path) {
-        Ok(raw) => match serde_json::from_str::<KeyMap>(&raw) {
-            Ok(map) => {
-                tracing::info!(target: "remote::mapping", path = %path.display(), keys = map.len(), "已加载映射表");
-                map
-            }
-            Err(e) => {
-                tracing::error!(target: "remote::mapping", path = %path.display(), "映射表读坏了，本轮用内置表：{e}");
-                builtin()
-            }
-        },
-        Err(_) => builtin(),
     }
+    match serde_json::from_str::<KeyMap>(&file.raw) {
+        Ok(map) => {
+            tracing::info!(target: "remote::mapping", path = %file.path, keys = map.len(), "已加载映射表");
+            map
+        }
+        Err(e) => {
+            tracing::error!(target: "remote::mapping", path = %file.path, "映射表读坏了，本轮用内置表：{e}");
+            builtin()
+        }
+    }
+}
+
+/// 映射表文件：原文 + 路径 + 是否已存在（页面据此区分「空表」与「还没配过」）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MappingFile {
+    pub raw: String,
+    pub path: String,
+    pub exists: bool,
+}
+
+/// 读映射表文件原文（页面编辑器直读）。文件不存在时回一份内置表的漂亮 JSON。
+pub fn read_file() -> MappingFile {
+    let path = file().unwrap_or_default();
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => MappingFile {
+            raw,
+            path: path.display().to_string(),
+            exists: true,
+        },
+        Err(_) => MappingFile {
+            raw: serde_json::to_string_pretty(&builtin()).unwrap_or_else(|_| "{}".into()),
+            path: path.display().to_string(),
+            exists: false,
+        },
+    }
+}
+
+/// 校验并落盘：先解析再写，坏 JSON 绝不覆盖在用的好表。返回解析结果供调用方热加载。
+pub fn save_file(raw: &str) -> Result<KeyMap, String> {
+    let map: KeyMap = serde_json::from_str(raw).map_err(|e| format!("映射表格式不对：{e}"))?;
+    let path = file().ok_or_else(|| "拿不到用户目录".to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
+    }
+    // 先写临时文件再改名：写一半断电不会把在用的表变成半截 JSON。
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, raw).map_err(|e| format!("写入失败：{e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("替换失败：{e}"))?;
+    tracing::info!(target: "remote::mapping", path = %path.display(), keys = map.len(), "映射表已保存并热加载");
+    Ok(map)
 }
 
 /// 判出的手势。

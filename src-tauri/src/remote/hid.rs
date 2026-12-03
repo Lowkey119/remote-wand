@@ -61,19 +61,36 @@ impl Default for RemoteStatus {
     }
 }
 
-/// Tauri 托管的通道状态；读线程写、命令读。
-#[derive(Default, Clone)]
-pub struct RemoteState(Arc<Mutex<RemoteStatus>>);
+/// Tauri 托管的通道状态：状态由读线程写、命令读；映射表由页面写、手势判定读，
+/// 存这里而不是让读线程各自加载，改完表才不必重连遥控器就生效。
+#[derive(Clone, Default)]
+pub struct RemoteState {
+    status: Arc<Mutex<RemoteStatus>>,
+    map: Arc<Mutex<mapping::KeyMap>>,
+}
 
 impl RemoteState {
+    /// 起进程时建一次：把映射表文件读进共享状态。
+    pub fn startup() -> Self {
+        Self {
+            status: Arc::new(Mutex::new(RemoteStatus::default())),
+            map: Arc::new(Mutex::new(mapping::load())),
+        }
+    }
+
+    /// 页面保存映射表后热加载。
+    pub fn set_map(&self, map: mapping::KeyMap) {
+        *self.map.lock().expect("remote map poisoned") = map;
+    }
+
     pub fn get(&self) -> RemoteStatus {
-        self.0.lock().expect("remote status poisoned").clone()
+        self.status.lock().expect("remote status poisoned").clone()
     }
 
     /// 只在状态真的变了才推事件：扫描节拍每 5s 跑一次，照发就是刷屏。
     fn set(&self, next: RemoteStatus, app: Option<&AppHandle>) {
         let changed = {
-            let mut cur = self.0.lock().expect("remote status poisoned");
+            let mut cur = self.status.lock().expect("remote status poisoned");
             let changed = *cur != next;
             *cur = next.clone();
             changed
@@ -166,7 +183,8 @@ fn scan_once(
                 opened_now = Some(prof);
                 let app = app.clone();
                 let paths = Arc::clone(open);
-                std::thread::spawn(move || reader_thread(app, dev, prof, path, paths));
+                let map = state.map.clone();
+                std::thread::spawn(move || reader_thread(app, dev, prof, path, paths, map));
             }
             Err(e) => {
                 // 没开成就把路径还回去，下一轮扫描还能重试。
@@ -226,12 +244,11 @@ fn reader_thread(
     prof: &'static DeviceProfile,
     path: String,
     open: Arc<Mutex<HashSet<String>>>,
+    map: Arc<Mutex<mapping::KeyMap>>,
 ) {
     let mut buf = [0u8; 128];
     let mut edges = EdgeTracker::default();
     let mut gestures = mapping::GestureTracker::default();
-    // 每次接管重读一次映射表：改完表重连（或等下一轮重开）即生效。
-    let map = mapping::load();
     // 未知 usage 首次出现各报一次：语音键的真实来源要靠这行日志定，不猜。
     let mut seen_unknown: HashSet<u16> = HashSet::new();
     loop {
@@ -313,12 +330,13 @@ fn emit_key(app: &AppHandle, prof: &'static DeviceProfile, edge: &'static str, u
 /// 手势落地：查到绑定动作就执行，没绑槽就什么都不做（共享模式下原生事件本就该透传）。
 fn fire(
     app: &AppHandle,
-    map: &mapping::KeyMap,
+    map: &Arc<Mutex<mapping::KeyMap>>,
     prof: &'static DeviceProfile,
     button: RemoteButton,
     gesture: mapping::Gesture,
 ) {
-    let Some(action) = mapping::lookup(map, button, gesture) else {
+    let bound = map.lock().expect("remote map poisoned");
+    let Some(action) = mapping::lookup(&bound, button, gesture) else {
         tracing::debug!(target: "remote::mapping", key = button.label(),
             gesture = gesture_label(gesture), "该槽未绑动作，不接管");
         return;
