@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-03
-- 当前版本：**v0.1.1**（`388b59a`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.2**（`e86311b`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -16,6 +16,11 @@
   - `remote_status` 命令给页面读初始状态；`tracing` 已接（默认 `remote=info`，`RUST_LOG` 可覆盖）。
   - **只共享打开、不抢独占**：独占 = 系统收不到任何事件，注入层（S4）没落地前抢过来只会把遥控器变成死设备。
 
+- **S4 macOS 系统注入保底**：`remote/inject/`（`mod` 平台无关 API + `macos` 实现）。
+  对外只有 `Injection`（Key/Text/MouseMove/MouseClick）与 `send()`；`send` 一律经
+  `run_on_main_thread` 投递。键走 CGEvent（修饰键走 FlagsChanged），文本/鼠标走 enigo。
+  注入事件带 `EVENT_MARKER` 指纹，供后续抑制器放行自己的事件。
+
 ## 真机事实（已核实，别重复调研）
 
 - 本机已配对「小米蓝牙语音遥控器」= `0x2717:0x32B8`，固件 2671，走 BLE。
@@ -25,11 +30,17 @@
 - Tauri CLI 以「最近的 package.json 所在目录」为工作目录跑 `beforeDevCommand`，本仓就是 `ui/`；
   跑 dev 用仓库根：`PATH="$PWD/ui/node_modules/.bin:$PATH" tauri dev`。
 
+- 注入通路自检：`cargo test --lib -- --ignored`（需辅助功能授权；本机终端已授权）。
+  会话级 `CGEventTap` 探针收到注入的 F13 + 标记即算通。
+  两个坑记在测试注释里：tap 不挂 runloop 永远收不到事件；模式串必须是真实字符串，
+  `kCFRunLoopCommonModes` 是哨兵常量（CF 按指针同一性判断），挂上去等于没挂。
+
 ## 下一步
 
-按计划队列（`docs/plans/队列.md`）取片，**S4 macOS 系统注入保底（CGEvent）** 优先——
-它解锁 S9/S10/S11/S13/S14 五条后续片。开工前读 `~/myllm/llm-switch-code/src-tauri/src/services/remote/inject.rs`
-只读参考踩坑（主线程注入、事件抑制、监听器挂载），**不复制代码**。
+按计划队列（`docs/plans/队列.md`）取片：**S6 按键三槽映射**（单击/双击/长按 + 动作类型）——
+它把 S2 的按键事件和 S4 的注入接成一条可用链路。开工前读
+`~/myllm/llm-switch-code/src-tauri/src/services/remote/{buttons,actions,action_exec}.rs`
+只读参考手势时序（DOUBLE_WINDOW / LONG_HOLD / 连发闸门）与动作类型，**不复制代码**。
 
 ## 口径提醒
 
