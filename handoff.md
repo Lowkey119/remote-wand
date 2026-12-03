@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.14**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5/S5b 前台换表与编辑入口 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.15**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5/S5b 前台换表与编辑入口 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -136,6 +136,16 @@ Q4 电量要不要新引 BLE 中心依赖（S3b）、Q5 Windows/Linux 注入要�
 （预置表一上就到处双份），已立成队列 S16 blocked。推荐 A：独占接管 + 未绑键回注（注入层已带 `EVENT_MARKER` 指纹），
 兜底是「辅助功能没授权就不抢独占」。
 另外按 AGENTS.md 待定项建了 `docs/UI-ALIGNMENT.md`（UI 法条，只写代码里已有的口径）。
+Q6 已补**旧仓核实口径**：`llm-switch-code/.../remote/hid.rs::open_device` 就是**独占优先 + 共享回退**，
+且独占必须先过输入监控权限门（否则 seize 成功 = 死设备）；选 A 还得一起带上四条：
+未绑键回注原生等价事件（要键→kVK 表）、独占下没有系统自动重复要自己驱动（旧仓 `RepeatGate`）、
+鼠标类档案永不独占、独占与共享都打不开要说破「被 Karabiner/SayAll 占用」。
+**A 是旧仓在跑的主路，不是新发明**，但这一片比之前任何一片都大且手感要真机复核。
+
+**修了一个真锁序缺陷（0.1.15）**：`hid.rs::fire` 原来握着映射表锁跑 `actions::exec`，
+而深灶动作最慢要等 5s（t3 有界等待）——前台切换回调在主线程里 `apply_front` 要拿同一把锁，
+存表也要拿，注入又是投主线程执行的，主线程一卡整个通道跟着停。改成只把动作 clone 出来、锁当场还。
+顺手扫了其余 `.lock()`：都是短临界区，没有第二处。
 S3b 电量：旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
 （`ioreg -c IOHIDDevice -r` 里没有任何 battery 键），要新引 BLE 中心依赖（btleplug + tokio），开工前先确认口径。
 

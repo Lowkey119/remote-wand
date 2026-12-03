@@ -501,8 +501,14 @@ fn fire(
     button: RemoteButton,
     gesture: mapping::Gesture,
 ) {
-    let bound = map.lock().expect("remote map poisoned");
-    let Some(action) = mapping::lookup(&bound, button, gesture) else {
+    // 只把动作取出来，锁当场还：动作里最慢的要等 5s（t3 命令行有界等待），
+    // 握着锁跑它，换表（前台切换回调在主线程）和存表就一起卡在锁上——
+    // 而注入是投主线程执行的，主线程一卡，整个通道跟着停。
+    let bound = {
+        let map = map.lock().expect("remote map poisoned");
+        mapping::lookup(&map, button, gesture).cloned()
+    };
+    let Some(action) = bound else {
         tracing::debug!(target: "remote::mapping", key = button.label(),
             gesture = gesture_label(gesture), "该槽未绑动作，不接管");
         return;
@@ -510,7 +516,7 @@ fn fire(
     tracing::info!(target: "remote::mapping", profile = prof.id, key = button.label(),
         gesture = gesture_label(gesture), ?action,
         "手势命中映射表，执行动作");
-    if let Err(e) = actions::exec(action, |injection| inject::send(app, injection)) {
+    if let Err(e) = actions::exec(&action, |injection| inject::send(app, injection)) {
         tracing::error!(target: "remote::mapping", key = button.label(), "动作执行失败：{e}");
     }
 }
