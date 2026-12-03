@@ -8,25 +8,37 @@
 //! AX 调用是**跨进程同步往返**，目标 App 卡住或节点上万（Electron 那种）能把调用方一起拖死，
 //! 所以节点数、深度、单元素消息超时三条都封了硬预算。
 
+#[cfg(target_os = "macos")]
 use core_foundation::array::CFArray;
+#[cfg(target_os = "macos")]
 use core_foundation::base::{CFRelease, CFRetain, TCFType};
+#[cfg(target_os = "macos")]
 use core_foundation::boolean::kCFBooleanTrue;
+#[cfg(target_os = "macos")]
 use core_foundation::string::CFString;
+#[cfg(target_os = "macos")]
 use std::os::raw::{c_float, c_int, c_void};
 
 /// AX 元素引用（不透明指针）。
+#[cfg(target_os = "macos")]
 type Ax = *mut c_void;
+#[cfg(target_os = "macos")]
 const AX_SUCCESS: c_int = 0;
 
 /// 广度优先的硬预算：最多摸这么多元素、最深这么多层。
+#[cfg(target_os = "macos")]
 const MAX_NODES: usize = 250;
+#[cfg(target_os = "macos")]
 const MAX_DEPTH: usize = 6;
 /// 单个元素的 AX 往返超时（秒）：目标 App 卡住时不许把调用方一起拖住。
+#[cfg(target_os = "macos")]
 const MSG_TIMEOUT: c_float = 0.2;
 
 /// 算「可写输入区」的 AX 角色。
+#[cfg(target_os = "macos")]
 const INPUT_ROLES: [&str; 4] = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"];
 
+#[cfg(target_os = "macos")]
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXUIElementCreateSystemWide() -> Ax;
@@ -45,8 +57,10 @@ extern "C" {
 
 /// AX 元素引用守卫。`AXUIElementCopyAttributeValue` 按 Create 规则回值（调用方持有），
 /// 统一由这里释放，免得十几处手工 CFRelease 漏一处。
+#[cfg(target_os = "macos")]
 struct El(Ax);
 
+#[cfg(target_os = "macos")]
 impl Drop for El {
     fn drop(&mut self) {
         // SAFETY: 只在非空时构造（见 copy_attr），该引用由本守卫独占。
@@ -55,6 +69,7 @@ impl Drop for El {
 }
 
 /// 读一个元素属性（Create 规则回值）；失败或空回 None。
+#[cfg(target_os = "macos")]
 fn copy_attr(el: Ax, name: &str) -> Option<El> {
     let key = CFString::new(name);
     let mut out: Ax = std::ptr::null_mut();
@@ -68,6 +83,7 @@ fn copy_attr(el: Ax, name: &str) -> Option<El> {
 }
 
 /// 读字符串属性（AXRole 这类）。
+#[cfg(target_os = "macos")]
 fn copy_string(el: Ax, name: &str) -> Option<String> {
     let raw = copy_attr(el, name)?;
     // SAFETY: 角色这类属性实际类型就是 CFString。用 get_rule 而不是 create_rule：
@@ -77,6 +93,7 @@ fn copy_string(el: Ax, name: &str) -> Option<String> {
 
 /// 子元素。数组本身按 Create 规则接管（El 释放），元素是数组借出的，
 /// 要带出作用域就得各自 CFRetain，否则数组一释放全是悬空指针。
+#[cfg(target_os = "macos")]
 fn children(el: Ax) -> Vec<El> {
     let Some(raw) = copy_attr(el, "AXChildren") else {
         return Vec::new();
@@ -93,11 +110,13 @@ fn children(el: Ax) -> Vec<El> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
 fn is_input(el: Ax) -> bool {
     copy_string(el, "AXRole").is_some_and(|r| INPUT_ROLES.contains(&r.as_str()))
 }
 
 /// 把布尔属性设成 true（`AXFocused` 吃这一形）。
+#[cfg(target_os = "macos")]
 fn set_true(el: Ax, name: &str) -> Result<(), String> {
     let key = CFString::new(name);
     // SAFETY: el 有效；kCFBooleanTrue 是 CoreFoundation 常量，正是这类属性要的类型。
@@ -116,6 +135,7 @@ fn set_true(el: Ax, name: &str) -> Result<(), String> {
 }
 
 /// 广度优先找第一个输入区并聚焦；返回找没找到。
+#[cfg(target_os = "macos")]
 fn search(root: Ax) -> bool {
     let mut frontier = children(root);
     let mut seen = 0usize;
@@ -188,6 +208,7 @@ mod tests {
     /// 真机自检（锁屏也能跑）：AX 通道本身通不通——系统元素读得到角色，
     /// 有界遍历前台 App 的树不会超预算。前台是 loginwindow 时 `AXFocusedApplication`
     /// 本来就取不到，那种情况只验系统元素。
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "需要 macOS 桌面会话 + 辅助功能授权"]
     fn reads_a_real_element_tree() {

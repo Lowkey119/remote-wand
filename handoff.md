@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.16**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5/S5b 前台换表与编辑入口 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.17**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5/S5b 前台换表与编辑入口 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -184,6 +184,14 @@ herdr 深灶**没能对真 herdr 发过一次请求**：本机没装 `herdr` CLI
 探针期间还确认了 `AXUIElementCreateApplication(pid)` 能读到真 App（角色 `AXApplication`、标题「文本编辑」、
 菜单栏子树按预算数到 250 个节点）——FFI、CFString 读取、`CFRetain` 生命周期、BFS 预算都是真跑过的。
 **要人解锁屏幕、前台换成有输入框的 App 再跑一次** `cargo test --lib -- --ignored`。
+
+**跨平台前置修了两处真潜伏缺陷（0.1.17）**：`inject/mod.rs` 的 `pub mod macos;` 没上 cfg 门
+（`core-graphics`/`enigo` 只在 macOS 依赖里，非 macOS 目标必编译失败），`axfocus.rs` 的 macOS 内部实现
+（FFI、`El`、BFS 全套）也裸在门外——非 macOS 上要么链接失败要么 `dead_code` 撞 `-D warnings`。
+门上都之后，非 macOS 的注入回退「该平台注入尚未落地」才第一次是可达代码。
+**跨编译实测**：`cargo check --target x86_64-pc-windows-msvc` 挂 hidapi 的 build.rs（缺 Windows SDK 头），
+`x86_64-unknown-linux-gnu` 挂 tauri 的 GTK 栈（缺系统库）——本机搭不起跨编译门禁，细节见 Q5。
+还欠一条：`mapping::dir()` 写死 `~/Library/Application Support`，跨平台要按平台走 APPDATA / XDG。
 
 ## 口径提醒
 

@@ -6,6 +6,7 @@
 //! **主线程铁律**：macOS 的 `CGEventPost` 在非主线程会撞 libdispatch 断言直接带走进程，
 //! 所以对外只暴露 [`send`]——它统一经 `run_on_main_thread` 投递，调用方不必操心线程。
 
+#[cfg(target_os = "macos")]
 pub mod macos;
 
 use tauri::AppHandle;
