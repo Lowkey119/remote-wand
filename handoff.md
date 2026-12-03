@@ -1,13 +1,37 @@
 # HANDOFF — remote-wand
 
-> 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，提交历史见 `git log`。
+> 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-03
-- 当前状态：**脚手架已建立并推双仓**（`main` = `17e0d26` 后续提交）。
-  - Gitee：`lowkey110/remote-wand`（origin）· GitHub：`Lowkey119/remote-wand`（github）
-  - GitHub Actions ci 首跑 success（ui + rust 两 job，8m22s）
-  - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）
-- 计划：`docs/plans/2026-12-03-遥控器驱动产品计划.md`（唯一口径，八条关键决策已拍板；**仅本地，不入库**）。
-- 脚手架内容：Tauri 2 空壳（Rust ping → UI pong 验证 IPC）+ React/Tailwind 前端 + `scripts/gates.sh` 门禁 + AGENTS.md + CI 双仓工作流（ci.yml / release.yml / gitee-release-sync.sh）。
-- **下一步**：按计划第六节走第一条竖切片（蓝牙连接 + 按键打印到日志，打通"遥控器按 → 程序收到"最短链路）。
-- 待办明细见计划"功能清单"与 AGENTS.md"待定"节。
+- 当前版本：**v0.1.1**（`388b59a`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
+
+## 已落地
+
+- **S1 脚手架**：Tauri 2 空壳 + React/Tailwind 前端 + 门禁 + AGENTS.md + CI 双仓工作流。
+- **S2 遥控器 HID 按键通道**（计划第一条竖切片）：
+  - `src-tauri/src/remote/`：`profile`（设备档案：小米 RC001/RC003 `0x2717:0x32B8`、1 代 `0x32B0`，VID/PID 认领 + usage 键表）、
+    `keys`（报告解码 `report_id` + 小端 u16 usage 对、按下/释放边沿差分成环）、
+    `hid`（5s 扫描节拍认领 → 共享打开 → 读线程 → 按键落日志 + `remote://key` / `remote://status` 事件）。
+  - `remote_status` 命令给页面读初始状态；`tracing` 已接（默认 `remote=info`，`RUST_LOG` 可覆盖）。
+  - **只共享打开、不抢独占**：独占 = 系统收不到任何事件，注入层（S4）没落地前抢过来只会把遥控器变成死设备。
+
+## 真机事实（已核实，别重复调研）
+
+- 本机已配对「小米蓝牙语音遥控器」= `0x2717:0x32B8`，固件 2671，走 BLE。
+- 一次按键实测会**三条重复日志**，根因是 BLE 设备的多个 HID 集合在 hidapi 里塌成同一路径；
+  已改为「先抢占路径再打开」，现在一次按键一条 press + 一条 release。
+- 真机自检：`cd src-tauri && cargo test --lib -- --ignored`（需遥控器开机在线，CI 不跑）。
+- Tauri CLI 以「最近的 package.json 所在目录」为工作目录跑 `beforeDevCommand`，本仓就是 `ui/`；
+  跑 dev 用仓库根：`PATH="$PWD/ui/node_modules/.bin:$PATH" tauri dev`。
+
+## 下一步
+
+按计划队列（`docs/plans/队列.md`）取片，**S4 macOS 系统注入保底（CGEvent）** 优先——
+它解锁 S9/S10/S11/S13/S14 五条后续片。开工前读 `~/myllm/llm-switch-code/src-tauri/src/services/remote/inject.rs`
+只读参考踩坑（主线程注入、事件抑制、监听器挂载），**不复制代码**。
+
+## 口径提醒
+
+- `docs/` 只留本地、不入库；队列唯一真相是 `docs/plans/队列.md`。
+- 版本号三处同步：`src-tauri/tauri.conf.json` + `src-tauri/Cargo.toml` + `ui/package.json`（另 `Cargo.lock`）。
