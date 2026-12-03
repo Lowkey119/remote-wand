@@ -153,6 +153,8 @@ export default function App() {
                 <Chip>t3</Chip>
                 <Sep />
                 <Chip>orca</Chip>
+                <Sep />
+                <Chip>pointerMode</Chip>
               </p>
             </div>
             <textarea

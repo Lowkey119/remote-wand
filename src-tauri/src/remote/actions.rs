@@ -9,6 +9,7 @@
 use crate::remote::cli;
 use crate::remote::herdr;
 use crate::remote::inject::Injection;
+use crate::remote::mode;
 use crate::remote::orca;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -56,6 +57,9 @@ pub enum Action {
         #[serde(default)]
         fallback: Option<Box<Action>>,
     },
+    /// 键鼠模式切换（计划 §三 必做 8）：`to` 取 `toggle` / `mouse` / `nav`。
+    /// 鼠标模式下方向键推指针、确认键当左键，见 [`crate::remote::mode`]。
+    PointerMode { to: String },
 }
 
 /// 执行动作。`emit` 决定注入事件往哪儿投递（生产是 `inject::send`，测试是收集起来断言）。
@@ -77,6 +81,9 @@ pub fn exec(action: &Action, mut emit: impl FnMut(Injection)) -> Result<(), Stri
             run_herdr(&path, method, params, fallback.as_deref(), &mut emit)?
         }
         Action::T3 { args, fallback } => run_cli("t3", args, fallback.as_deref(), &mut emit)?,
+        Action::PointerMode { to } => {
+            mode::set(to)?;
+        }
         Action::Orca {
             method,
             params,
@@ -309,6 +316,29 @@ mod tests {
     }
 
     #[test]
+    fn pointer_mode_action_switches_the_mode() {
+        let _guard = crate::remote::mode::test_lock();
+        mode::set("nav").unwrap();
+        exec(
+            &Action::PointerMode {
+                to: "toggle".into(),
+            },
+            |_| {},
+        )
+        .unwrap();
+        assert!(mode::is_mouse(), "toggle 要真的切过去");
+        exec(&Action::PointerMode { to: "nav".into() }, |_| {}).unwrap();
+        assert!(!mode::is_mouse());
+        assert!(exec(
+            &Action::PointerMode {
+                to: "瞎写".into()
+            },
+            |_| {}
+        )
+        .is_err());
+    }
+
+    #[test]
     fn json_shape_is_the_mapping_file_shape() {
         let a: Action = serde_json::from_str(r#"{"kind":"shortcut","key":4,"mods":8}"#).unwrap();
         assert_eq!(a, Action::Shortcut { key: 4, mods: 8 });
@@ -349,6 +379,13 @@ mod tests {
                 method: "session/list".into(),
                 params: serde_json::json!({"cwd": null}),
                 fallback: None,
+            }
+        );
+        let mode: Action = serde_json::from_str(r#"{"kind":"pointerMode","to":"toggle"}"#).unwrap();
+        assert_eq!(
+            mode,
+            Action::PointerMode {
+                to: "toggle".into()
             }
         );
         // params / fallback 都可省略

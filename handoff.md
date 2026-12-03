@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.9**（S3a 重连 + S9/S10/S11 三家深灶），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.10**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -58,6 +58,12 @@
   **注意同名坑**：本机 PATH 上的 `orca` 是另一个产品（1.4.287），本条路不调可执行文件、不受影响，
   但「计划里的 orca 到底指哪个」已记进 `docs/plans/待用户确认.md` 的 Q2。
 
+- **S13 键鼠切换**：`remote/mode.rs`（进程级布尔 + 说明为什么不走手势判定）+ 新动作
+  `{"kind":"pointerMode","to":"toggle"|"mouse"|"nav"}`。鼠标模式下方向键在**按下边沿**直接推指针
+  （一次 24px，不等 300ms 双击窗）、确认键当左键点一下；导航模式下本模块什么都不改。
+  分流点在 `hid.rs` 读线程的按下/释放两处，被模式接管的键不进手势判定。
+  真机验了 `mouse_move_rel` 注入通路（挪 0 像素的自检 `--ignored`）。
+
 - **S7 授权体检**：`remote/perms.rs`（辅助功能 `AXIsProcessTrusted` + 输入监控 `IOHIDCheckAccess`，
   各带「缺了会怎样」）+ 命令 `remote_perms` / `remote_perm_open`；启动缺项直接 warn 到日志。
 - **S6 手势→动作链路**：读线程读超时节拍驱动 `GestureTracker`，命中槽走 `actions::exec`。
@@ -90,7 +96,7 @@
 S5 被 Q1 卡住（表尾 blocked）。S3 已拆成 S3a（done，0.1.6）/ S3b（电量，pending）。
 三家深灶（S9 herdr socket / S10 t3 命令行 / S11 orca ACP socket）全部落地，`Action` 现有 7 种动作。
 剩下的 pending：**S12 语音**（按住语音键说话→系统转写上屏，含 S6 欠的「聚焦输入框」动作，要 AX）、
-**S13 键鼠切换**（方向键 导航↔鼠标）、**S14/S15** Windows/Linux 注入。
+**S14/S15** Windows/Linux 注入（本机验不了，只能跨编译）。
 S3b（电量）要新引 BLE 中心依赖，口径未确认；S5 被 Q1 卡住。
 S3b 电量：旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
 （`ioreg -c IOHIDDevice -r` 里没有任何 battery 键），要新引 BLE 中心依赖（btleplug + tokio），开工前先确认口径。

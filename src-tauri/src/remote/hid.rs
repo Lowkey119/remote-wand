@@ -25,7 +25,7 @@ use tauri::{AppHandle, Emitter};
 use crate::remote::inject;
 use crate::remote::keys::{now_millis, parse_usages, EdgeTracker, KeyEdge, RemoteButton};
 use crate::remote::profile::{self, DeviceProfile};
-use crate::remote::{actions, mapping};
+use crate::remote::{actions, mapping, mode};
 
 /// hidapi 没有热插拔回调，靠 refresh 轮询收敛设备的出现与消失。
 const SCAN_INTERVAL: Duration = Duration::from_secs(5);
@@ -340,6 +340,12 @@ fn reader_thread(
                 for usage in down {
                     emit_key(&app, prof, "press", usage);
                     if let Some(button) = prof.key_of(usage) {
+                        // 鼠标模式下方向键/确认键就地推指针，不进手势判定——
+                        // 手势要等满双击窗，拿它挪指针会一顿一顿的。
+                        if let Some(injection) = mode::key_action(button) {
+                            inject::send(&app, injection);
+                            continue;
+                        }
                         if let Some(gesture) = gestures.press(button, now) {
                             fire(&app, &map, prof, button, gesture);
                         }
@@ -348,6 +354,9 @@ fn reader_thread(
                 for usage in up {
                     emit_key(&app, prof, "release", usage);
                     if let Some(button) = prof.key_of(usage) {
+                        if mode::key_action(button).is_some() {
+                            continue; // 按下时已就地处理过
+                        }
                         if let Some(gesture) = gestures.release(button, now) {
                             fire(&app, &map, prof, button, gesture);
                         }

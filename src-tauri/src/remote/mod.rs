@@ -11,6 +11,7 @@ pub mod hid;
 pub mod inject;
 pub mod keys;
 pub mod mapping;
+pub mod mode;
 pub mod orca;
 pub mod perms;
 pub mod profile;

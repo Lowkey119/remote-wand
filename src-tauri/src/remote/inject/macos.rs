@@ -174,6 +174,14 @@ mod tests {
         assert_eq!(modifier_flag(0x28), None, "普通键不该被当修饰键");
     }
 
+    /// 真机自检：相对移动指针（挪 0 像素，不会真动到鼠标）。键鼠模式（S13）全靠这条路。
+    #[test]
+    #[ignore = "需要辅助功能授权：鼠标注入自检"]
+    fn relative_mouse_move_is_accepted() {
+        assert!(accessibility_granted(), "辅助功能未授权，注入会静默失败");
+        mouse_move_rel(0, 0).expect("相对移动应被接受");
+    }
+
     /// 端到端自检：注入的键要真出现在会话事件流里，并带上我们的合成标记。
     /// 需要辅助功能授权，故 `#[ignore]`；生产路径一律经 `send()` 在主线程注入，
     /// 这里在测试线程直投只为验通路（旧仓口径：`CGEventPost` 挑主线程）。
