@@ -1,0 +1,161 @@
+//! 设备档案：认领（VID/PID + 广播名）、报告格式、键表。
+//!
+//! 一款遥控器一条档案，键表与报告格式都由档案给——不跨档案查 usage，
+//! 否则第二台设备接进来就会互相污染（旧仓踩过的口径）。
+
+use crate::remote::keys::RemoteButton;
+
+/// 报告格式：`KeyboardLe16` = `report_id` + 小端 u16 usage 对（小米系）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportFormat {
+    KeyboardLe16 { report_id: u8 },
+}
+
+#[derive(Debug)]
+pub struct DeviceProfile {
+    /// 稳定 id，进持久化与 IPC。
+    pub id: &'static str,
+    /// 人话名（日志直读；页面 i18n 随设置界面切片进）。
+    pub display: &'static str,
+    /// 广播名白名单（大小写不敏感），PnP 缺失时的兜底认领依据。
+    pub names: &'static [&'static str],
+    /// HID 认领用 VID/PID。
+    pub pnp: (u16, u16),
+    pub report: ReportFormat,
+    /// 该档案的键表（usage → 键）。
+    pub keys: &'static [(u16, RemoteButton)],
+}
+
+impl DeviceProfile {
+    pub fn key_of(&self, usage: u16) -> Option<RemoteButton> {
+        self.keys.iter().find(|(u, _)| *u == usage).map(|(_, b)| *b)
+    }
+
+    pub fn report_id(&self) -> u8 {
+        match self.report {
+            ReportFormat::KeyboardLe16 { report_id } => report_id,
+        }
+    }
+}
+
+/// 小米 RC001/RC003（蓝牙遥控器 2 / 2 Pro）键表。
+/// usage 事实来自旧仓真机实测；音量/返回是设备塞进键盘接口的非标准值，照实记。
+const XIAOMI_RC00X_KEYS: &[(u16, RemoteButton)] = &[
+    (0x66, RemoteButton::Power),
+    (0x52, RemoteButton::Up),
+    (0x50, RemoteButton::Left),
+    (0x28, RemoteButton::Ok),
+    (0x4F, RemoteButton::Right),
+    (0x51, RemoteButton::Down),
+    (0xF1, RemoteButton::Back),
+    (0x80, RemoteButton::VolumeUp),
+    (0x4A, RemoteButton::Home),
+    (0x81, RemoteButton::VolumeDown),
+    (0x65, RemoteButton::Menu),
+    (0x35, RemoteButton::Tv),
+    (0x3E, RemoteButton::Mic),
+];
+
+/// 小米 1 代：真机无 TV 键，其余与 RC001/RC003 一致。
+const XIAOMI_GEN1_KEYS: &[(u16, RemoteButton)] = &[
+    (0x66, RemoteButton::Power),
+    (0x52, RemoteButton::Up),
+    (0x50, RemoteButton::Left),
+    (0x28, RemoteButton::Ok),
+    (0x4F, RemoteButton::Right),
+    (0x51, RemoteButton::Down),
+    (0xF1, RemoteButton::Back),
+    (0x80, RemoteButton::VolumeUp),
+    (0x4A, RemoteButton::Home),
+    (0x81, RemoteButton::VolumeDown),
+    (0x65, RemoteButton::Menu),
+    (0x3E, RemoteButton::Mic),
+];
+
+static XIAOMI_RC00X: DeviceProfile = DeviceProfile {
+    id: "xiaomi_rc00x",
+    display: "小米蓝牙遥控器 2 / 2 Pro",
+    names: &[
+        "mi rc",
+        "小米蓝牙语音遥控器",
+        "小米蓝牙遥控器2",
+        "小米蓝牙遥控器2 pro",
+        "xiaomi bluetooth remote 2",
+        "xiaomi bluetooth remote 2 pro",
+    ],
+    pnp: (0x2717, 0x32B8),
+    report: ReportFormat::KeyboardLe16 { report_id: 1 },
+    keys: XIAOMI_RC00X_KEYS,
+};
+
+static XIAOMI_GEN1: DeviceProfile = DeviceProfile {
+    id: "xiaomi_gen1",
+    display: "小米蓝牙遥控器 1 代",
+    names: &["小米蓝牙遥控器", "mi bluetooth remote"],
+    pnp: (0x2717, 0x32B0),
+    report: ReportFormat::KeyboardLe16 { report_id: 1 },
+    keys: XIAOMI_GEN1_KEYS,
+};
+
+/// 全部已知档案（顺序即页面候选的稳定排序依据）。
+pub static PROFILES: &[&DeviceProfile] = &[&XIAOMI_RC00X, &XIAOMI_GEN1];
+
+/// 认领：先 VID/PID，同 VID/PID 下再按广播名细分；都对不上 = 不认领。
+pub fn by_pnp(vid: u16, pid: u16, product: Option<&str>) -> Option<&'static DeviceProfile> {
+    let same_pnp: Vec<&DeviceProfile> = PROFILES
+        .iter()
+        .copied()
+        .filter(|p| p.pnp == (vid, pid))
+        .collect();
+    match same_pnp.len() {
+        0 => None,
+        1 => Some(same_pnp[0]),
+        _ => {
+            let name = product.unwrap_or_default().to_lowercase();
+            same_pnp
+                .into_iter()
+                .find(|p| p.names.iter().any(|n| name.contains(n)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claims_xiaomi_by_pnp() {
+        assert_eq!(
+            by_pnp(0x2717, 0x32B8, None).map(|p| p.id),
+            Some("xiaomi_rc00x")
+        );
+        assert_eq!(
+            by_pnp(0x2717, 0x32B0, None).map(|p| p.id),
+            Some("xiaomi_gen1")
+        );
+        assert_eq!(
+            by_pnp(0x046D, 0xC52B, Some("MX Master")).map(|p| p.id),
+            None
+        );
+    }
+
+    #[test]
+    fn key_tables_match_hardware() {
+        let rc = by_pnp(0x2717, 0x32B8, None).unwrap();
+        assert_eq!(rc.key_of(0x28), Some(RemoteButton::Ok));
+        assert_eq!(rc.key_of(0xF1), Some(RemoteButton::Back));
+        assert_eq!(rc.key_of(0x3E), Some(RemoteButton::Mic));
+        assert_eq!(rc.key_of(0x99), None);
+        // 1 代真机无 TV 键，不得映射 usage 0x35。
+        assert_eq!(by_pnp(0x2717, 0x32B0, None).unwrap().key_of(0x35), None);
+    }
+
+    #[test]
+    fn profile_ids_are_unique() {
+        let mut ids: Vec<&str> = PROFILES.iter().map(|p| p.id).collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n);
+    }
+}
