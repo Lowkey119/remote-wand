@@ -95,9 +95,11 @@
 
 S5 被 Q1 卡住（表尾 blocked）。S3 已拆成 S3a（done，0.1.6）/ S3b（电量，pending）。
 三家深灶（S9 herdr socket / S10 t3 命令行 / S11 orca ACP socket）全部落地，`Action` 现有 7 种动作。
-剩下的 pending：**S12 语音**（按住语音键说话→系统转写上屏，含 S6 欠的「聚焦输入框」动作，要 AX）、
-**S14/S15** Windows/Linux 注入（本机验不了，只能跨编译）。
-S3b（电量）要新引 BLE 中心依赖，口径未确认；S5 被 Q1 卡住。
+**队列里没有可自主推进的片了**：剩下 5 条全部卡在需要用户拍板的口径上（`docs/plans/待用户确认.md`）——
+Q1 前台身份怎么认（S5）、Q2 计划里的 orca 指哪个产品（S11 已按 orca-agent 落地，可能要补 CLI 路）、
+Q3 语音触发口径（S12，推荐长按 Mic = 注入「按住 Fn」，要先给 `inject` 加按下/松开分离、给映射加按住/松开时机）、
+Q4 电量要不要新引 BLE 中心依赖（S3b）、Q5 Windows/Linux 注入要不要盲写 + 跨编译门禁（S14/S15）。
+拍板后把队列行改回 pending 插回原优先级位即可。
 S3b 电量：旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
 （`ioreg -c IOHIDDevice -r` 里没有任何 battery 键），要新引 BLE 中心依赖（btleplug + tokio），开工前先确认口径。
 
