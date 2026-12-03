@@ -13,14 +13,16 @@
 use std::collections::HashSet;
 use std::ffi::CString;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hidapi::{HidApi, HidDevice};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::remote::keys::{now_millis, parse_usages, EdgeTracker, KeyEdge};
+use crate::remote::inject;
+use crate::remote::keys::{now_millis, parse_usages, EdgeTracker, KeyEdge, RemoteButton};
 use crate::remote::profile::{self, DeviceProfile};
+use crate::remote::{actions, mapping};
 
 /// hidapi 没有热插拔回调，靠 refresh 轮询收敛设备的出现与消失。
 const SCAN_INTERVAL: Duration = Duration::from_secs(5);
@@ -227,11 +229,20 @@ fn reader_thread(
 ) {
     let mut buf = [0u8; 128];
     let mut edges = EdgeTracker::default();
+    let mut gestures = mapping::GestureTracker::default();
+    // 每次接管重读一次映射表：改完表重连（或等下一轮重开）即生效。
+    let map = mapping::load();
     // 未知 usage 首次出现各报一次：语音键的真实来源要靠这行日志定，不猜。
     let mut seen_unknown: HashSet<u16> = HashSet::new();
     loop {
         match dev.read_timeout(&mut buf, READ_TIMEOUT_MS) {
-            Ok(0) => {}
+            // 读节拍也驱动手势判定：长按到点、单击窗到期都可能正落在没有报告的间隙里。
+            Ok(0) => {
+                let now = Instant::now();
+                for (button, gesture) in gestures.tick(now) {
+                    fire(&app, &map, prof, button, gesture);
+                }
+            }
             Ok(n) => {
                 let report_id = buf[0];
                 let Some(usages) = parse_usages(prof.report_id(), report_id, &buf[1..n]) else {
@@ -247,11 +258,22 @@ fn reader_thread(
                     }
                 }
                 let (down, up) = edges.apply(&usages);
+                let now = Instant::now();
                 for usage in down {
                     emit_key(&app, prof, "press", usage);
+                    if let Some(button) = prof.key_of(usage) {
+                        if let Some(gesture) = gestures.press(button, now) {
+                            fire(&app, &map, prof, button, gesture);
+                        }
+                    }
                 }
                 for usage in up {
                     emit_key(&app, prof, "release", usage);
+                    if let Some(button) = prof.key_of(usage) {
+                        if let Some(gesture) = gestures.release(button, now) {
+                            fire(&app, &map, prof, button, gesture);
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -262,6 +284,7 @@ fn reader_thread(
         }
     }
     edges.clear();
+    gestures.clear();
     // 摘掉路径，扫描节拍（≤5s）会把它重开或把状态打回 scanning。
     open.lock()
         .expect("remote open paths poisoned")
@@ -285,6 +308,36 @@ fn emit_key(app: &AppHandle, prof: &'static DeviceProfile, edge: &'static str, u
             at: now_millis(),
         },
     );
+}
+
+/// 手势落地：查到绑定动作就执行，没绑槽就什么都不做（共享模式下原生事件本就该透传）。
+fn fire(
+    app: &AppHandle,
+    map: &mapping::KeyMap,
+    prof: &'static DeviceProfile,
+    button: RemoteButton,
+    gesture: mapping::Gesture,
+) {
+    let Some(action) = mapping::lookup(map, button, gesture) else {
+        tracing::debug!(target: "remote::mapping", key = button.label(),
+            gesture = gesture_label(gesture), "该槽未绑动作，不接管");
+        return;
+    };
+    tracing::info!(target: "remote::mapping", profile = prof.id, key = button.label(),
+        gesture = gesture_label(gesture), ?action,
+        "手势命中映射表，执行动作");
+    if let Err(e) = actions::exec(action, |injection| inject::send(app, injection)) {
+        tracing::error!(target: "remote::mapping", key = button.label(), "动作执行失败：{e}");
+    }
+}
+
+/// 手势的人话名（日志用；页面文案随设置界面切片走 i18n）。
+fn gesture_label(gesture: mapping::Gesture) -> &'static str {
+    match gesture {
+        mapping::Gesture::Click => "单击",
+        mapping::Gesture::Double => "双击",
+        mapping::Gesture::Long => "长按",
+    }
 }
 
 #[cfg(test)]

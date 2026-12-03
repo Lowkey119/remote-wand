@@ -4,10 +4,10 @@
 //! 键盘接口，报告是 `report_id` + 小端 u16 usage 对，`0` 是空槽；音量/返回走的是
 //! 设备自定义 usage，不是标准 Consumer 页。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 逻辑键（键表值域）。新增键在这里加，档案键表里给 usage。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteButton {
     Up,

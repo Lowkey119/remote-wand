@@ -1,11 +1,14 @@
 //! 遥控器模块（计划 §三 必做 1/2）：设备档案 → HID 按键通道 → 事件分发。
 //!
-//! 分层：`profile` 认设备与键表，`keys` 解报告与边沿，`hid` 是唯一的 I/O 线程。
-//! 注入、映射表、深灶、语音按后续切片进本目录，不开第二套 I/O。
+//! 分层：`profile` 认设备与键表，`keys` 解报告与边沿，`hid` 是唯一的 I/O 线程，
+//! `mapping` 判手势、`actions` 落地动作、`inject` 是系统注入保底。
+//! 深灶与语音按后续切片进本目录，不开第二套 I/O。
 
+pub mod actions;
 pub mod hid;
 pub mod inject;
 pub mod keys;
+pub mod mapping;
 pub mod profile;
 
 pub use hid::{RemoteState, RemoteStatus};
