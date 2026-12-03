@@ -213,6 +213,11 @@ Windows 与 Linux 两条腿仍红在 `tauri build`（这两平台本就未落地
 `同步 Gitee Release` 缺 secret 红。GitHub API 匿名可读运行状态，但**读不到日志正文**（要登录），
 所以 Win/Linux 那两条的具体报错得用户登录了再看。
 
+**v0.1.19 之后：队列 14 done / 5 blocked，连续多轮无可自主推进的片**，已交回 myplan。
+待拍板按影响排序：**Q6**（独占接管，卡住高优先级的四张预置表）> **Q3**（语音触发）> **Q1**（预置表键位口径）
+> **Q4**（电量依赖）> **Q2**（orca 指哪个）> **Q5**（Win/Linux，低优先级）。
+另有两件只有用户能推：给仓库加 `GITEE_TOKEN` secret（Gitee Release 同步）、`gh` 登录（读 Win/Linux 的 CI 日志正文）。
+
 ## 口径提醒
 
 - `docs/` 只留本地、不入库；队列唯一真相是 `docs/plans/队列.md`。
