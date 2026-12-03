@@ -3,11 +3,13 @@
 //! 发快捷键与注入文本走 [`crate::remote::inject`]（保底路，任何应用通用）；
 //! 打开应用与运行命令直接起进程；小灶指令走目标应用自己的口子——herdr 走 socket API
 //! （[`crate::remote::herdr`]）、t3 code 走官方命令行（[`crate::remote::cli`]），
-//! 都按计划的统一回落规则：口子连不上就退回保底动作，用户无感知。orca 随 S11 进。
+//! orca 走守护模式的 ACP 协议（[`crate::remote::orca`]）。三家都按计划的统一回落规则：
+//! 口子连不上就退回保底动作，用户无感知。
 
 use crate::remote::cli;
 use crate::remote::herdr;
 use crate::remote::inject::Injection;
+use crate::remote::orca;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -44,6 +46,16 @@ pub enum Action {
         #[serde(default)]
         fallback: Option<Box<Action>>,
     },
+    /// orca 小灶（计划 §三 必做 6）：走 orca-agent 守护模式的 ACP 协议。
+    /// `method` 是 ACP 方法名（`session/list` 列会话、`session/prompt` 发话、
+    /// `session/cancel` 取消、`session/load` 续会话），`params` 原样透传。
+    Orca {
+        method: String,
+        #[serde(default)]
+        params: serde_json::Value,
+        #[serde(default)]
+        fallback: Option<Box<Action>>,
+    },
 }
 
 /// 执行动作。`emit` 决定注入事件往哪儿投递（生产是 `inject::send`，测试是收集起来断言）。
@@ -65,6 +77,14 @@ pub fn exec(action: &Action, mut emit: impl FnMut(Injection)) -> Result<(), Stri
             run_herdr(&path, method, params, fallback.as_deref(), &mut emit)?
         }
         Action::T3 { args, fallback } => run_cli("t3", args, fallback.as_deref(), &mut emit)?,
+        Action::Orca {
+            method,
+            params,
+            fallback,
+        } => {
+            let path = orca::socket_path().ok_or("拿不到用户目录，定位不了 orca 守护 socket")?;
+            run_orca(&path, method, params, fallback.as_deref(), &mut emit)?
+        }
     }
     Ok(())
 }
@@ -80,6 +100,19 @@ fn run_herdr(
     let call =
         herdr::call_at(path, method, params.clone()).map(|value| herdr::log_result(method, &value));
     with_fallback("herdr", call, fallback, emit)
+}
+
+/// orca 小灶：ACP 调用 + 统一回落。
+fn run_orca(
+    path: &std::path::Path,
+    method: &str,
+    params: &serde_json::Value,
+    fallback: Option<&Action>,
+    emit: &mut dyn FnMut(Injection),
+) -> Result<(), String> {
+    let call =
+        orca::call_at(path, method, params.clone()).map(|value| orca::log_result(method, &value));
+    with_fallback("orca", call, fallback, emit)
 }
 
 /// 命令行小灶（t3 这类）：找到命令、有界等它跑完，非零退出也算口子不通。
@@ -255,6 +288,27 @@ mod tests {
     }
 
     #[test]
+    fn orca_action_falls_back_when_the_daemon_is_down() {
+        let dead = std::path::Path::new("/tmp/no-such-orca.sock");
+        let mut got = Vec::new();
+        run_orca(
+            dead,
+            "session/prompt",
+            &serde_json::json!({"sessionId": "s1", "prompt": [{"type": "text", "text": "继续"}]}),
+            Some(&Action::Shortcut {
+                key: 4,
+                mods: mods::CMD,
+            }),
+            &mut |i| got.push(i),
+        )
+        .expect("守护不在线就该回落保底");
+        assert!(
+            matches!(got[0], Injection::Key { key: 4, mods: 8 }),
+            "回落要真的发出保底快捷键"
+        );
+    }
+
+    #[test]
     fn json_shape_is_the_mapping_file_shape() {
         let a: Action = serde_json::from_str(r#"{"kind":"shortcut","key":4,"mods":8}"#).unwrap();
         assert_eq!(a, Action::Shortcut { key: 4, mods: 8 });
@@ -283,6 +337,18 @@ mod tests {
             Action::T3 {
                 args: vec!["thread".into(), "list".into()],
                 fallback: Some(Box::new(Action::Text { text: "x".into() })),
+            }
+        );
+        let orca: Action = serde_json::from_str(
+            r#"{"kind":"orca","method":"session/list","params":{"cwd":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            orca,
+            Action::Orca {
+                method: "session/list".into(),
+                params: serde_json::json!({"cwd": null}),
+                fallback: None,
             }
         );
         // params / fallback 都可省略

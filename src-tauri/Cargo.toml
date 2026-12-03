@@ -1,6 +1,6 @@
 [package]
 name = "remote-wand"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2021"
 description = "蓝牙遥控器驱动的编码代理指挥器"
 

@@ -172,12 +172,9 @@ mod tests {
     }
 
     /// 假 herdr：接一条连接，读一行请求，回一行 `reply`。返回收到的请求行。
-    fn fake_herdr(reply: &'static str) -> (PathBuf, std::sync::mpsc::Receiver<String>) {
-        let dir = std::env::temp_dir().join(format!(
-            "remote-wand-herdr-{}-{}",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("t").len()
-        ));
+    fn fake_herdr(name: &str, reply: &'static str) -> (PathBuf, std::sync::mpsc::Receiver<String>) {
+        // 每个测试一个独立目录：socket 路径撞车会让并行测试互相抢连接。
+        let dir = std::env::temp_dir().join(format!("remote-wand-herdr-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("herdr.sock");
@@ -198,7 +195,7 @@ mod tests {
 
     #[test]
     fn call_sends_one_json_line_and_returns_result() {
-        let (sock, rx) = fake_herdr(r#"{"id":"remote-wand","result":{"type":"pong"}}"#);
+        let (sock, rx) = fake_herdr("ping", r#"{"id":"remote-wand","result":{"type":"pong"}}"#);
         let result = call_at(&sock, "ping", serde_json::Value::Null).expect("调用应成功");
         assert_eq!(result["type"], "pong");
         let sent = rx.recv().unwrap();
@@ -215,6 +212,7 @@ mod tests {
     #[test]
     fn herdr_error_becomes_err() {
         let (sock, _) = fake_herdr(
+            "blocked",
             r#"{"id":"remote-wand","error":{"code":"agent_blocked","message":"在等人"}}"#,
         );
         let err = call_at(

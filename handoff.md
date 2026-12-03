@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.8**（S3a 重连 + S9 herdr 深灶 + S10 t3 深灶），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.9**（S3a 重连 + S9/S10/S11 三家深灶），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -49,6 +49,15 @@
   回落规则从 S9 的 `run_herdr` 里抽成了 `actions::with_fallback`，两家小灶共用。
   真机验过：Finder 级 PATH（`/usr/bin:/bin:/usr/sbin:/sbin`）下仍找到 `~/.local/bin/t3` 并跑通 `--version`。
 
+- **S11 orca 深灶**：`remote/orca.rs` = orca-agent 守护模式的 ACP v1 客户端
+  （Unix socket 上的换行分隔 JSON-RPC 2.0，默认 `~/.orca/acp/daemon.sock`，`ORCA_HOME` 可改）。
+  新动作 `{"kind":"orca","method":"session/prompt","params":{...},"fallback":{...}}`：
+  `session/list` 列会话（结果逐条点名进日志）、`session/prompt` 发话、`session/cancel` 取消
+  （ACP 里是通知，不等回应）、`session/load` 续会话。先 `initialize` 握手，再发真方法，
+  中间夹的 `session/update` 通知按 `id` 跳过。
+  **注意同名坑**：本机 PATH 上的 `orca` 是另一个产品（1.4.287），本条路不调可执行文件、不受影响，
+  但「计划里的 orca 到底指哪个」已记进 `docs/plans/待用户确认.md` 的 Q2。
+
 - **S7 授权体检**：`remote/perms.rs`（辅助功能 `AXIsProcessTrusted` + 输入监控 `IOHIDCheckAccess`，
   各带「缺了会怎样」）+ 命令 `remote_perms` / `remote_perm_open`；启动缺项直接 warn 到日志。
 - **S6 手势→动作链路**：读线程读超时节拍驱动 `GestureTracker`，命中槽走 `actions::exec`。
@@ -79,15 +88,20 @@
 ## 下一步
 
 S5 被 Q1 卡住（表尾 blocked）。S3 已拆成 S3a（done，0.1.6）/ S3b（电量，pending）。
-S9（herdr，socket）、S10（t3，命令行）已落地。下一条 **S11 orca 深灶**（守护模式协议：列会话/发话/取消/续会话），
-开工前调研 `~/myllm/orca-upstream/`。小灶骨架已成型，照抄即可：
-口子客户端模块（`herdr.rs` 那种）或 `cli::run`（t3 那种）→ `Action` 加一个 kind → 回落走 `with_fallback`。
-UI 那边只需在动作类型清单加个 Chip。
+三家深灶（S9 herdr socket / S10 t3 命令行 / S11 orca ACP socket）全部落地，`Action` 现有 7 种动作。
+剩下的 pending：**S12 语音**（按住语音键说话→系统转写上屏，含 S6 欠的「聚焦输入框」动作，要 AX）、
+**S13 键鼠切换**（方向键 导航↔鼠标）、**S14/S15** Windows/Linux 注入。
+S3b（电量）要新引 BLE 中心依赖，口径未确认；S5 被 Q1 卡住。
 S3b 电量：旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
 （`ioreg -c IOHIDDevice -r` 里没有任何 battery 键），要新引 BLE 中心依赖（btleplug + tokio），开工前先确认口径。
 
 t3 深灶验到的是「命令找得到、参数透传、超时与非零退出如实上报、回落生效」；
 本机没跑着 t3 server（`t3 status` 里 `service.installed=false`），**线程真的动起来那段没验**。
+orca 深灶**没有守护进程可连**：`~/.orca/acp/daemon.sock` 不存在，且本机 PATH 上的 `orca` 是同名另一个产品。
+客户端用 std `UnixListener` 假守护验过：握手先行、跳过 `session/update` 通知、JSON-RPC 错误码进错误、
+`session/cancel` 不等回应、连不上说清「不在线」。协议形状核对自 orca-agent 文档 +
+`agent-client-protocol-schema` 1.10 源码（方法名与 params 都取自源码常量与结构体）。
+
 herdr 深灶**没能对真 herdr 发过一次请求**：本机没装 `herdr` CLI、没有 `~/.config/herdr`（没跑着的 server），
 `/Applications/Herdr.app` 是桌面启动器、不认 `api` 子命令。协议形状全部来自 herdr 自己的文档与源码，
 客户端用 std `UnixListener` 假服务端做了往返测试（请求行格式、result/error 两条路、连不上）。

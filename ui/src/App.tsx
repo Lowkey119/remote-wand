@@ -151,6 +151,8 @@ export default function App() {
                 <Chip>herdr</Chip>
                 <Sep />
                 <Chip>t3</Chip>
+                <Sep />
+                <Chip>orca</Chip>
               </p>
             </div>
             <textarea
