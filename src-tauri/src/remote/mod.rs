@@ -9,6 +9,7 @@ pub mod hid;
 pub mod inject;
 pub mod keys;
 pub mod mapping;
+pub mod perms;
 pub mod profile;
 
 pub use hid::{RemoteState, RemoteStatus};

@@ -19,6 +19,17 @@ fn remote_status(state: tauri::State<'_, RemoteState>) -> RemoteStatus {
     state.get()
 }
 
+/// 授权体检（页面「一键检测」直读；缺项引导由 [`remote_perm_open`] 开对应面板）。
+#[tauri::command]
+fn remote_perms() -> Vec<remote::perms::Perm> {
+    remote::perms::check()
+}
+
+#[tauri::command]
+fn remote_perm_open(id: &str) -> Result<(), String> {
+    remote::perms::open_settings(id)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -29,9 +40,19 @@ pub fn run() {
         .with_target(true)
         .init();
 
+    // 权限缺了不会报错、只会静默失灵，所以启动就先读一遍并在日志里说破。
+    for label in remote::perms::missing() {
+        tracing::warn!(target: "remote::perms", "未授权：{label}（相关功能会静默失灵）");
+    }
+
     tauri::Builder::default()
         .manage(RemoteState::default())
-        .invoke_handler(tauri::generate_handler![ping, remote_status])
+        .invoke_handler(tauri::generate_handler![
+            ping,
+            remote_status,
+            remote_perms,
+            remote_perm_open,
+        ])
         .setup(|app| {
             let handle = app.handle().clone();
             let state: RemoteState = (*handle.state::<RemoteState>()).clone();
