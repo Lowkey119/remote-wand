@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-03
-- 当前版本：**v0.1.4**（`0fc71e7`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.5**（`5399575`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -31,6 +31,11 @@
   各带「缺了会怎样」）+ 命令 `remote_perms` / `remote_perm_open`；启动缺项直接 warn 到日志。
 - **S6 手势→动作链路**：读线程读超时节拍驱动 `GestureTracker`，命中槽走 `actions::exec`。
 
+- **S8 设置界面骨架**：`ui/src/App.tsx` + `ui/src/styles.css`（语义色跟系统明暗，滚动条/选区/焦点环都从调色板取）。
+  新命令 `remote_mapping` / `remote_mapping_save`；映射表存进 `RemoteState`（`RemoteState::startup()` 读文件），
+  页面保存后热加载，**不必重连遥控器**。截图核对法：临时给 `main.tsx` 挂一份 `__TAURI_INTERNALS__.invoke` mock，
+  `npx vite` + 无头 Chrome `--screenshot`（vite 只监听 localhost 的 IPv6，Chrome 要用 `localhost` 不能用 `127.0.0.1`），看完撤 mock。
+
 ## 待用户拍板
 
 `docs/plans/待用户确认.md` **Q1**：orca / t3 / herdr 的 TUI 形态跑在终端里，前台 bundle id 是终端的，
@@ -51,13 +56,13 @@
 
 ## 下一步
 
-S5 被 Q1 卡住（表尾 blocked），下一条可自主推进的是 **S8 设置界面骨架**：
-连接状态 + 实时按键流 + 授权体检 + 映射表编辑（含写盘）。它同时把 S2/S6/S7 已落地但
-只能看日志的部分变成用户能自己验的东西。开工前按 AGENTS.md 先过 impeccable 审查再进门禁。
-旧仓页面只读参考：`~/myllm/llm-switch-code/ui/src/pages/remote`。
+S5 被 Q1 卡住（表尾 blocked）。下一条按优先级是 **S3**：断线自动重连加固 + 电量显示。
+电量这块旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
+（`system_profiler` 里它没有 Battery Level 字段），所以 S3b 要新引 BLE 中心依赖，开工前先确认口径。
+再往后是 S9-S11 三条深灶（开工前按计划在各自切片做协议调研，源码在 `~/myllm/{herdr,orca-upstream,t3code}`）。
 
-欠账两笔：① 独占模式 + 事件抑制账本（现在一直共享打开，绑了槽的键会「原生 + 动作」双份）；
-② 映射表编辑与写盘归 S8。
+欠账三笔：① 独占模式 + 事件抑制账本（现在一直共享打开，绑了槽的键会「原生 + 动作」双份）；
+② 映射表 UI 只做了 JSON 编辑器，逐键三槽的表单式编辑没做；③ S6 的「聚焦输入框」动作类型未落地（要 AX）。
 
 ## 口径提醒
 
