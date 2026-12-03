@@ -2,8 +2,8 @@
 
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
-- 更新时间：2026-12-03
-- 当前版本：**v0.1.5**（`5399575`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 更新时间：2026-12-04
+- 当前版本：**v0.1.6**（S3a 断线自动重连加固），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -26,6 +26,13 @@
   映射表文件：`~/Library/Application Support/remote-wand/mapping.json`（内置表**全空**，
   共享模式下多绑一键就多一次重复动作）。现存一份示例：`{"ok":{"double":{"kind":"openApp","name":"TextEdit"}}}`
   ——双击确认开 TextEdit，就是 S6 的物理复核入口。**这一段我没能亲验**（要人按一次遥控器）。
+
+- **S3a 断线自动重连加固**：`remote/hid.rs` 的已打开路径表从 `HashSet` 换成 `HashMap<路径, 接管代数>`。
+  设备消失时 `read_timeout` 可能永远返回 `Ok(0)` 而不是报错，读线程就此变僵尸、路径永远占位、页面还停在 `connected`。
+  现在死亡判定交给扫描节拍：每轮把 `device_list` 实际列出的路径与已打开表交叉核对，消失的剔除
+  （纯函数 `prune_stale`，带单测）；读线程在 50ms 空读节拍发现路径被剔除就自己退出释放句柄，
+  退出时**只摘自己那一代**，避免老读线程把新读线程踢下线。首次接管与重连在日志里分开
+  （`已接管设备` / `已重新接管设备`）。
 
 - **S7 授权体检**：`remote/perms.rs`（辅助功能 `AXIsProcessTrusted` + 输入监控 `IOHIDCheckAccess`，
   各带「缺了会怎样」）+ 命令 `remote_perms` / `remote_perm_open`；启动缺项直接 warn 到日志。
@@ -56,10 +63,15 @@
 
 ## 下一步
 
-S5 被 Q1 卡住（表尾 blocked）。下一条按优先级是 **S3**：断线自动重连加固 + 电量显示。
-电量这块旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
-（`system_profiler` 里它没有 Battery Level 字段），所以 S3b 要新引 BLE 中心依赖，开工前先确认口径。
-再往后是 S9-S11 三条深灶（开工前按计划在各自切片做协议调研，源码在 `~/myllm/{herdr,orca-upstream,t3code}`）。
+S5 被 Q1 卡住（表尾 blocked）。S3 已拆成 S3a（done，0.1.6）/ S3b（电量，pending）。
+下一条建议 **S9 herdr 深灶**：产品核心价值，开工前在切片内单独调研 `~/myllm/herdr/` 的控制接口并产出笔记，
+动作类型加「执行小灶指令」，按计划统一回落规则——连不上就退回注入。S10 t3 code、S11 orca 同理。
+S3b 电量：旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
+（`ioreg -c IOHIDDevice -r` 里没有任何 battery 键），要新引 BLE 中心依赖（btleplug + tokio），开工前先确认口径。
+
+断线重连**没能物理复核**（要拔电池或关蓝牙；关蓝牙会把用户的键鼠一起断，没敢动）。
+代偿验证：真机跑 46s（约 9 个扫描节拍）一次接管、零误判掉线；`--ignored` 新增
+`live_device_survives_prune_across_refresh`（refresh 前后路径必须稳定，否则 prune 会误杀在跑的读线程）。
 
 欠账三笔：① 独占模式 + 事件抑制账本（现在一直共享打开，绑了槽的键会「原生 + 动作」双份）；
 ② 映射表 UI 只做了 JSON 编辑器，逐键三槽的表单式编辑没做；③ S6 的「聚焦输入框」动作类型未落地（要 AX）。
