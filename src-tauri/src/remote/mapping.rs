@@ -146,9 +146,13 @@ pub struct MappingFile {
     pub exists: bool,
 }
 
-/// 读映射表文件原文（页面编辑器直读）。文件不存在时回一份内置表的漂亮 JSON。
+/// 读默认表原文（页面编辑器直读）。
 pub fn read_file() -> MappingFile {
-    let path = file().unwrap_or_default();
+    read_at(file().unwrap_or_default())
+}
+
+/// 读指定路径的表原文：默认表与专属表同一套读法，不存在就回一份内置表的漂亮 JSON 当骨架。
+pub fn read_at(path: std::path::PathBuf) -> MappingFile {
     match std::fs::read_to_string(&path) {
         Ok(raw) => MappingFile {
             raw,
@@ -163,10 +167,15 @@ pub fn read_file() -> MappingFile {
     }
 }
 
-/// 校验并落盘：先解析再写，坏 JSON 绝不覆盖在用的好表。返回解析结果供调用方热加载。
+/// 校验并落盘默认表：先解析再写，坏 JSON 绝不覆盖在用的好表。返回解析结果供调用方热加载。
 pub fn save_file(raw: &str) -> Result<KeyMap, String> {
-    let map: KeyMap = serde_json::from_str(raw).map_err(|e| format!("映射表格式不对：{e}"))?;
     let path = file().ok_or_else(|| "拿不到用户目录".to_string())?;
+    save_at(path, raw)
+}
+
+/// 校验并落盘到指定路径（默认表与专属表同一套写法）。
+pub fn save_at(path: std::path::PathBuf, raw: &str) -> Result<KeyMap, String> {
+    let map: KeyMap = serde_json::from_str(raw).map_err(|e| format!("映射表格式不对：{e}"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
     }
@@ -404,6 +413,27 @@ mod tests {
             merged[&RemoteButton::Ok].click,
             Some(Action::OpenApp { name: "C".into() })
         );
+    }
+
+    #[test]
+    fn a_table_writes_and_reads_back_by_path() {
+        let dir = std::env::temp_dir().join(format!("rw-table-{}", std::process::id()));
+        let path = dir.join("tables").join("com.example.app.json");
+        let raw = r#"{"ok":{"click":{"kind":"text","text":"继续"}}}"#;
+        // 专属表可能还没目录：落盘要顺手把 tables/ 建出来
+        let map = save_at(path.clone(), raw).expect("按路径落盘");
+        assert_eq!(map.len(), 1);
+        let file = read_at(path.clone());
+        assert!(file.exists);
+        assert_eq!(file.raw, raw);
+        // 坏 JSON 只报错，不许把在用的好表盖掉
+        assert!(save_at(path.clone(), "{ 坏 }").is_err());
+        assert_eq!(read_at(path.clone()).raw, raw);
+        // 没建过的表回一份骨架，页面据此从空表开始写
+        let missing = read_at(dir.join("nope.json"));
+        assert!(!missing.exists);
+        assert_eq!(missing.raw, "{}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

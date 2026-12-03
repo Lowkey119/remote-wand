@@ -39,18 +39,25 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  // 正在编辑哪张表：null = 默认表，否则是那张前台专属表的 bundle id
+  const [table, setTable] = useState<string | null>(null);
+
+  const loadTable = useCallback((bundle: string | null) => {
+    invoke<MappingFile>("remote_mapping", { bundle })
+      .then((m) => {
+        setMapping(m);
+        setDraft(m.raw);
+        setNotice(null);
+      })
+      .catch((e) => setNotice({ kind: "bad", text: `读取映射表失败：${e}` }));
+  }, []);
 
   useEffect(() => {
     invoke<Status>("remote_status").then(setStatus).catch((e) => setNotice({ kind: "bad", text: `读取状态失败：${e}` }));
     invoke<Perm[]>("remote_perms").then(setPerms).catch(() => setPerms([]));
-    invoke<MappingFile>("remote_mapping")
-      .then((m) => {
-        setMapping(m);
-        setDraft(m.raw);
-      })
-      .catch((e) => setNotice({ kind: "bad", text: `读取映射表失败：${e}` }));
+    loadTable(null);
     invoke<FrontTable>("remote_front").then(setFront).catch(() => {});
-  }, []);
+  }, [loadTable]);
 
   useEffect(() => {
     const stop = [
@@ -78,16 +85,32 @@ export default function App() {
     }
     setSaving(true);
     try {
-      const n = await invoke<number>("remote_mapping_save", { raw: draft });
+      const n = await invoke<number>("remote_mapping_save", { raw: draft, bundle: table });
       setNotice({ kind: "ok", text: `已保存并生效，共 ${n} 个键` });
+      // 生效表可能因为这次落盘换了，重新读一次（换表事件只在真的变了才推）
+      invoke<FrontTable>("remote_front").then(setFront).catch(() => {});
     } catch (e) {
       setNotice({ kind: "bad", text: `保存失败：${e}` });
     } finally {
       setSaving(false);
     }
-  }, [draft]);
+  }, [draft, table]);
 
   const dirty = mapping !== null && draft !== mapping.raw;
+
+  const switchTable = useCallback(
+    (bundle: string | null) => {
+      if (bundle === table) return;
+      // 切表会重读文件，未保存的改动就这么没了——拦住，让用户自己先落盘
+      if (dirty) {
+        setNotice({ kind: "bad", text: "当前这张表有未保存的改动，先保存或重新读取再切表" });
+        return;
+      }
+      setTable(bundle);
+      loadTable(bundle);
+    },
+    [table, dirty, loadTable],
+  );
 
   return (
     <div className="min-h-full">
@@ -116,19 +139,7 @@ export default function App() {
             action={
               <div className="flex items-center gap-2">
                 {dirty && <span className="text-[12px] text-warn">未保存</span>}
-                <Button
-                  onClick={() =>
-                    invoke<MappingFile>("remote_mapping")
-                      .then((m) => {
-                        setMapping(m);
-                        setDraft(m.raw);
-                        setNotice(null);
-                      })
-                      .catch((e) => setNotice({ kind: "bad", text: `读取失败：${e}` }))
-                  }
-                >
-                  重新读取
-                </Button>
+                <Button onClick={() => loadTable(table)}>重新读取</Button>
                 <Button primary disabled={saving || !dirty} onClick={saveMapping}>
                   {saving ? "保存中" : "保存"}
                 </Button>
@@ -168,6 +179,16 @@ export default function App() {
                 按键覆盖默认表
               </p>
             </div>
+            {front?.bundle && (
+              <div className="mb-2 flex flex-wrap items-center gap-1" role="group" aria-label="编辑哪张映射表">
+                <Seg active={table === null} onClick={() => switchTable(null)}>
+                  默认表
+                </Seg>
+                <Seg active={table === front.bundle} onClick={() => switchTable(front.bundle)}>
+                  {front.front ?? front.bundle} 专属表
+                </Seg>
+              </div>
+            )}
             <textarea
               aria-label="映射表 JSON"
               spellCheck={false}
@@ -183,10 +204,8 @@ export default function App() {
             )}
             {front && (
               <p className="mt-1 truncate text-[12px] text-faint" title={front.table}>
-                前台 · {front.front ?? "读不到"} ·{" "}
-                {front.table === mapping?.path
-                  ? "默认表生效"
-                  : `专属表生效 ${front.table.split("/").pop()}`}
+                生效中 · 前台 {front.front ?? "读不到"} ·{" "}
+                {front.table.split("/").pop()}
               </p>
             )}
           </Section>
@@ -301,6 +320,30 @@ function Section({
       </div>
       {children}
     </section>
+  );
+}
+
+function Seg({
+  children,
+  active,
+  onClick,
+}: {
+  children: React.ReactNode;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      className={`rounded-[6px] border px-2 py-0.5 text-[12px] transition-colors ${
+        active
+          ? "border-transparent bg-ink text-canvas"
+          : "border-line bg-canvas text-muted hover:bg-raised"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 

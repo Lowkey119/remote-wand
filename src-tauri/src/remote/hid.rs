@@ -116,6 +116,12 @@ impl RemoteState {
             .default_map
             .lock()
             .expect("remote default map poisoned") = map;
+        self.reload_front();
+    }
+
+    /// 按当前前台重算生效表：默认表或某张专属表刚落盘后都要调一次
+    /// （专属表不进 `default_map`，走 `set_map` 会把默认表冲掉）。
+    pub fn reload_front(&self) {
         let front = self
             .last_front
             .lock()

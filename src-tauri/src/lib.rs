@@ -36,19 +36,43 @@ fn remote_perm_open(id: &str) -> Result<(), String> {
     remote::perms::open_settings(id)
 }
 
-/// 映射表原文 + 落盘位置（页面编辑器直读）。
+/// 映射表原文 + 落盘位置（页面编辑器直读）。`bundle` 给了就读那张前台专属表，不给读默认表。
 #[tauri::command]
-fn remote_mapping() -> remote::mapping::MappingFile {
-    remote::mapping::read_file()
+fn remote_mapping(bundle: Option<String>) -> Result<remote::mapping::MappingFile, String> {
+    Ok(match bundle.as_deref() {
+        None => remote::mapping::read_file(),
+        Some(b) => remote::mapping::read_at(table_path(b)?),
+    })
 }
 
 /// 保存映射表：先校验再落盘，成功后热加载到运行中的通道。
+/// `bundle` 给了就写那张前台专属表（按当前前台重算生效表），否则写默认表。
 #[tauri::command]
-fn remote_mapping_save(raw: String, state: tauri::State<'_, RemoteState>) -> Result<usize, String> {
-    let map = remote::mapping::save_file(&raw)?;
-    let n = map.len();
-    (*state.inner()).set_map(map);
-    Ok(n)
+fn remote_mapping_save(
+    raw: String,
+    bundle: Option<String>,
+    state: tauri::State<'_, RemoteState>,
+) -> Result<usize, String> {
+    let state = state.inner();
+    let map = match bundle.as_deref() {
+        None => {
+            let map = remote::mapping::save_file(&raw)?;
+            state.set_map(map.clone());
+            map
+        }
+        Some(b) => {
+            let map = remote::mapping::save_at(table_path(b)?, &raw)?;
+            state.reload_front();
+            map
+        }
+    };
+    Ok(map.len())
+}
+
+/// bundle id → 专属表路径；认不出身份（空 id、拿不到用户目录）就说破，不要写到一个没名字的文件里。
+fn table_path(bundle: &str) -> Result<std::path::PathBuf, String> {
+    remote::mapping::table_file(bundle)
+        .ok_or_else(|| "这个前台 App 认不出身份，建不了专属表".to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

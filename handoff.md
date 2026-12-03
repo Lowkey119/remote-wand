@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.12**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5 前台换表 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.13**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5/S5b 前台换表与编辑入口 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -63,6 +63,14 @@
   （一次 24px，不等 300ms 双击窗）、确认键当左键点一下；导航模式下本模块什么都不改。
   分流点在 `hid.rs` 读线程的按下/释放两处，被模式接管的键不进手势判定。
   真机验了 `mouse_move_rel` 注入通路（挪 0 像素的自检 `--ignored`）。
+
+- **S5b 专属表的编辑入口**（S5 的配套）：S5 落地后专属表只能手改文件，普通用户根本用不上换表。
+  命令 `remote_mapping` / `remote_mapping_save` 加了可选 `bundle` 参数（**不另开一对平行命令**），
+  `mapping.rs` 的读写收成按路径的一份实现（`read_at` / `save_at`，默认表与专属表共用）；
+  专属表落盘后走 `RemoteState::reload_front()` 重算生效表（走 `set_map` 会把默认表冲掉）。
+  页面在编辑器上方加了「默认表 / <前台> 专属表」切换，**有未保存改动时拦住切表**（切表会重读文件，
+  不拦就是吞用户的编辑）。底部两行分开：正在编辑的表（已存在/尚未创建 + 路径）与生效中的表（前台 + 文件名）。
+  实截核对：临时给 `main.tsx` 挂 invoke mock + 无头 Chrome，按窗口 `minWidth: 720` 那一档看过，无溢出无重叠。
 
 - **S6b `focusInput` 动作**（S6 欠账③）：`remote/axfocus.rs` 手写 Accessibility 绑定
   （AX 是 ApplicationServices 的 C 函数 + 不透明指针，objc2 没有它；`core-foundation` 只给容器）。
