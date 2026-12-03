@@ -3,9 +3,10 @@
 //! 为什么是 hidapi：macOS 后端就是 IOHIDManager，是安全 Rust 里唯一的入口
 //! （直调 IOHIDManager 的报告回调注册是 unsafe）。
 //!
-//! 本切片**只共享打开、不抢独占**：独占 = 系统收不到任何事件，全部动作得由我们注入，
-//! 而注入层（S4）还没落地，现在抢过来只会把遥控器变成一台死设备。
-//! shortcut: 独占优先/共享回退等 S4 注入层进来再开。
+//! 当前**只共享打开、不抢独占**：共享 = 系统照常收到每一个按键，于是绑了槽的键会双份
+//! （原生事件 + 我们的动作）。独占优先/共享回退是既定方向，但要先给未绑的键配回注、
+//! 自己驱动长按连发，且手感必须真机复核——口径待用户拍板（`docs/plans/待用户确认.md` Q6）。
+//! shortcut: 共享模式待 Q6 拍板后改独占优先；在那之前绑槽键双份。
 //!
 //! 共享模式下电源键仍会直通系统（旧仓靠设备级按键改写表中和，那是 powermap 切片的事），
 //! 行为与本模块存在时一致，不算回归，但要在日志里说清楚。
@@ -435,6 +436,10 @@ fn reader_thread(
                 for usage in down {
                     emit_key(&app, prof, "press", usage);
                     if let Some(button) = prof.key_of(usage) {
+                        if button == RemoteButton::Power {
+                            tracing::warn!(target: "remote::hid", profile = prof.id,
+                                "共享模式下电源键直通系统（多半直接睡眠），槽里的动作只是额外一份");
+                        }
                         // 鼠标模式下方向键/确认键就地推指针，不进手势判定——
                         // 手势要等满双击窗，拿它挪指针会一顿一顿的。
                         if let Some(injection) = mode::key_action(button) {
