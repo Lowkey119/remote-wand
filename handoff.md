@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.6**（S3a 断线自动重连加固），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.7**（S3a 重连加固 + S9 herdr 深灶），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -33,6 +33,15 @@
   （纯函数 `prune_stale`，带单测）；读线程在 50ms 空读节拍发现路径被剔除就自己退出释放句柄，
   退出时**只摘自己那一代**，避免老读线程把新读线程踢下线。首次接管与重连在日志里分开
   （`已接管设备` / `已重新接管设备`）。
+
+- **S9 herdr 深灶**（计划第一条小灶）：`remote/herdr.rs` = herdr 自己的 socket API 客户端
+  （本地 Unix socket + 换行分隔 JSON，路径 `HERDR_SOCKET_PATH` > `HERDR_SESSION` 会话 socket >
+  `~/.config/herdr/herdr.sock`）。新动作类型 `{"kind":"herdr","method":"pane.split","params":{...},"fallback":{...}}`：
+  `params` 原样透传，`fallback` 复用现有动作，**口子连不上就回落保底**（计划的统一回落规则）。
+  四个需求全靠 herdr 现成方法覆盖：`pane.split` 切分屏、`pane.focus_direction` 移焦点、
+  `agent.prompt` 送提示词（target 可以是 pane id 或 agent 名）、`agent.list` 查谁卡住（卡住的点名进日志）。
+  `pane_id` 省略时 herdr 自己用「当前聚焦 pane」，遥控器在 herdr 外面按正好。
+  协议逐条核对自 `~/myllm/herdr/`，笔记 `docs/plans/2026-12-04-herdr-深灶调研笔记.md`。
 
 - **S7 授权体检**：`remote/perms.rs`（辅助功能 `AXIsProcessTrusted` + 输入监控 `IOHIDCheckAccess`，
   各带「缺了会怎样」）+ 命令 `remote_perms` / `remote_perm_open`；启动缺项直接 warn 到日志。
@@ -64,10 +73,16 @@
 ## 下一步
 
 S5 被 Q1 卡住（表尾 blocked）。S3 已拆成 S3a（done，0.1.6）/ S3b（电量，pending）。
-下一条建议 **S9 herdr 深灶**：产品核心价值，开工前在切片内单独调研 `~/myllm/herdr/` 的控制接口并产出笔记，
-动作类型加「执行小灶指令」，按计划统一回落规则——连不上就退回注入。S10 t3 code、S11 orca 同理。
+S9 已落地（herdr）。下一条按同类复制：**S10 t3 code 深灶**（官方命令行：发话/开线程/列线程）
+或 **S11 orca 深灶**（守护模式协议），开工前各自调研，源码 `~/myllm/{t3code,orca-upstream}`。
+小灶的骨架已经在了：照 `remote/herdr.rs` 的形——一个客户端模块 + `Action` 加一个 kind + 回落走 `fallback`。
 S3b 电量：旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
 （`ioreg -c IOHIDDevice -r` 里没有任何 battery 键），要新引 BLE 中心依赖（btleplug + tokio），开工前先确认口径。
+
+herdr 深灶**没能对真 herdr 发过一次请求**：本机没装 `herdr` CLI、没有 `~/.config/herdr`（没跑着的 server），
+`/Applications/Herdr.app` 是桌面启动器、不认 `api` 子命令。协议形状全部来自 herdr 自己的文档与源码，
+客户端用 std `UnixListener` 假服务端做了往返测试（请求行格式、result/error 两条路、连不上）。
+复核法写在调研笔记第 4 节。
 
 断线重连**没能物理复核**（要拔电池或关蓝牙；关蓝牙会把用户的键鼠一起断，没敢动）。
 代偿验证：真机跑 46s（约 9 个扫描节拍）一次接管、零误判掉线；`--ignored` 新增

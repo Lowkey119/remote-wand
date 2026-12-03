@@ -147,6 +147,8 @@ export default function App() {
                 <Chip>openApp</Chip>
                 <Sep />
                 <Chip>runCommand</Chip>
+                <Sep />
+                <Chip>herdr</Chip>
               </p>
             </div>
             <textarea
