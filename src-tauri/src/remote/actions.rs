@@ -6,6 +6,7 @@
 //! orca 走守护模式的 ACP 协议（[`crate::remote::orca`]）。三家都按计划的统一回落规则：
 //! 口子连不上就退回保底动作，用户无感知。
 
+use crate::remote::axfocus;
 use crate::remote::cli;
 use crate::remote::herdr;
 use crate::remote::inject::Injection;
@@ -57,6 +58,9 @@ pub enum Action {
         #[serde(default)]
         fallback: Option<Box<Action>>,
     },
+    /// 聚焦前台 App 的输入框（计划 §三 必做 3）：语音上屏前把光标送进输入区。
+    /// 找不到输入框就报错、不猜目标，找法见 [`crate::remote::axfocus`]。
+    FocusInput,
     /// 键鼠模式切换（计划 §三 必做 8）：`to` 取 `toggle` / `mouse` / `nav`。
     /// 鼠标模式下方向键推指针、确认键当左键，见 [`crate::remote::mode`]。
     PointerMode { to: String },
@@ -72,6 +76,7 @@ pub fn exec(action: &Action, mut emit: impl FnMut(Injection)) -> Result<(), Stri
         Action::Text { text } => emit(Injection::Text(text.clone())),
         Action::OpenApp { name } => spawn("open", &["-a", name])?,
         Action::RunCommand { command } => spawn("/bin/sh", &["-c", command])?,
+        Action::FocusInput => axfocus::focus_input()?,
         Action::Herdr {
             method,
             params,
@@ -336,6 +341,12 @@ mod tests {
             |_| {}
         )
         .is_err());
+    }
+
+    #[test]
+    fn focus_input_action_needs_no_arguments() {
+        let a: Action = serde_json::from_str(r#"{"kind":"focusInput"}"#).unwrap();
+        assert_eq!(a, Action::FocusInput);
     }
 
     #[test]

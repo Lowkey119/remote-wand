@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.11**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5 前台换表），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.12**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5 前台换表 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -64,6 +64,15 @@
   分流点在 `hid.rs` 读线程的按下/释放两处，被模式接管的键不进手势判定。
   真机验了 `mouse_move_rel` 注入通路（挪 0 像素的自检 `--ignored`）。
 
+- **S6b `focusInput` 动作**（S6 欠账③）：`remote/axfocus.rs` 手写 Accessibility 绑定
+  （AX 是 ApplicationServices 的 C 函数 + 不透明指针，objc2 没有它；`core-foundation` 只给容器）。
+  找法两条路：前台 App 自己报的 `AXFocusedUIElement` 已经是输入区就直接确认（零遍历，多数 App 走这条），
+  否则从 App 元素广度优先找第一个文本输入角色（`AXTextField/AXTextArea/AXComboBox/AXSearchField`）。
+  AX 调用是**跨进程同步往返**，所以三条硬预算封了顶：250 节点 / 6 层 / 单元素消息超时 0.2s。
+  两个必踩的坑写进了注释：`then_some(El(out))` 条件为假时也会先造 El → `CFRelease(NULL)` 直接 abort，
+  必须惰性 `then`；数组借出的元素要各自 `CFRetain` 才敢带出作用域。
+  新动作 `{"kind":"focusInput"}`，找不到输入框就报错、不猜目标。非 macOS 如实报错。
+
 - **S5 前台换表**（计划必做 2）：`remote/front.rs` = 前台 App 监听。走 `NSWorkspace` 的
   `NSWorkspaceDidActivateApplicationNotification`（objc2 + `RcBlock`，观察者 `mem::forget` 常驻，
   观察者一丢通知就静默停掉），系统切前台时同步回调，**不轮询**。新依赖 `objc2` / `objc2-foundation` /
@@ -104,7 +113,8 @@
 ## 下一步
 
 S3 已拆成 S3a（done，0.1.6）/ S3b（电量，pending）。
-三家深灶（S9 herdr socket / S10 t3 命令行 / S11 orca ACP socket）全部落地，`Action` 现有 8 种动作。
+三家深灶（S9 herdr socket / S10 t3 命令行 / S11 orca ACP socket）全部落地，S6 欠账里的 `focusInput` 也补上了，
+`Action` 现有 9 种动作（`shortcut/text/openApp/runCommand/focusInput/herdr/t3/orca/pointerMode`）。
 **队列里 5 条 blocked 全部卡在需要用户拍板的口径上**（`docs/plans/待用户确认.md`）——
 Q1 前台身份的 B 级识别与预置表键位（S5 机制已落地）、Q2 计划里的 orca 指哪个产品（S11 已按 orca-agent 落地，可能要补 CLI 路）、
 Q3 语音触发口径（S12，推荐长按 Mic = 注入「按住 Fn」，要先给 `inject` 加按下/松开分离、给映射加按住/松开时机）、
@@ -129,15 +139,15 @@ herdr 深灶**没能对真 herdr 发过一次请求**：本机没装 `herdr` CLI
 代偿验证：真机跑 46s（约 9 个扫描节拍）一次接管、零误判掉线；`--ignored` 新增
 `live_device_survives_prune_across_refresh`（refresh 前后路径必须稳定，否则 prune 会误杀在跑的读线程）。
 
-欠账三笔：① 独占模式 + 事件抑制账本（现在一直共享打开，绑了槽的键会「原生 + 动作」双份）；
-② 映射表 UI 只做了 JSON 编辑器，逐键三槽的表单式编辑没做；③ S6 的「聚焦输入框」动作类型未落地（要 AX）。
+欠账两笔：① 独占模式 + 事件抑制账本（现在一直共享打开，绑了槽的键会「原生 + 动作」双份）；
+② 映射表 UI 只做了 JSON 编辑器，逐键三槽的表单式编辑没做。
 
-**③ 不用等拍板，是下一条可直接做的片**：`focusInput` 动作（计划必做 3 明列的动作类型）。
-先例在旧仓 `~/myllm/llm-switch-code/src-tauri/src/services/remote/axfocus.rs`（只读参考，不复制代码）：
-`AXUIElementCreateApplication(pid)` → 先读 `AXFocusedUIElement`，读不到再 BFS 找
-`AXTextField/AXTextArea/AXComboBox/AXSearchField` 并 `AXUIElementSetAttributeValue(el,"AXFocused",true)`；
-预算 MAX_NODES=250 / MAX_DEPTH=6 / 消息超时 0.2s；`#[link(name="ApplicationServices", kind="framework")]`
-手写 extern。本仓要自己写一份。
+`focusInput` 的端到端**没能真机验**：这台机器**屏幕是锁的**（前台是 `loginwindow`，
+`AXFocusedApplication` 回 kAXErrorCannotComplete -25204，新起的 TextEdit 连窗口都没有、AppleScript 直接挂住）。
+代偿验证（`--ignored`）：`reads_a_real_element_tree` 读到 `AXSystemWide` 角色、对前台元素树按预算遍历不超数；
+探针期间还确认了 `AXUIElementCreateApplication(pid)` 能读到真 App（角色 `AXApplication`、标题「文本编辑」、
+菜单栏子树按预算数到 250 个节点）——FFI、CFString 读取、`CFRetain` 生命周期、BFS 预算都是真跑过的。
+**要人解锁屏幕、前台换成有输入框的 App 再跑一次** `cargo test --lib -- --ignored`。
 
 ## 口径提醒
 

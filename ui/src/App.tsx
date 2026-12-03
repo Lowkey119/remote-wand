@@ -152,6 +152,8 @@ export default function App() {
                 <Sep />
                 <Chip>runCommand</Chip>
                 <Sep />
+                <Chip>focusInput</Chip>
+                <Sep />
                 <Chip>herdr</Chip>
                 <Sep />
                 <Chip>t3</Chip>
