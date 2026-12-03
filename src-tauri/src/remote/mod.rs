@@ -5,6 +5,7 @@
 //! `herdr` 是第一家小灶（走它自己的 socket API）。语音按后续切片进本目录，不开第二套 I/O。
 
 pub mod actions;
+pub mod cli;
 pub mod herdr;
 pub mod hid;
 pub mod inject;

@@ -1,12 +1,18 @@
 //! 动作类型（计划 §三 必做 3）：手势判出来之后到底做什么。
 //!
 //! 发快捷键与注入文本走 [`crate::remote::inject`]（保底路，任何应用通用）；
-//! 打开应用与运行命令直接起进程；小灶指令走目标应用自己的口子（第一家是 [`crate::remote::herdr`]），
-//! 并按计划的统一回落规则：口子连不上就退回保底动作，用户无感知。t3 / orca 随 S10-S11 进。
+//! 打开应用与运行命令直接起进程；小灶指令走目标应用自己的口子——herdr 走 socket API
+//! （[`crate::remote::herdr`]）、t3 code 走官方命令行（[`crate::remote::cli`]），
+//! 都按计划的统一回落规则：口子连不上就退回保底动作，用户无感知。orca 随 S11 进。
 
+use crate::remote::cli;
 use crate::remote::herdr;
 use crate::remote::inject::Injection;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+/// t3 指令的等待上限：本地命令正常秒回，超时就当它不在线（带 `--wait` 的长命令别绑遥控器键）。
+const T3_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 一个可执行动作。JSON 形态即映射表文件里的写法：`{"kind":"shortcut","key":4,"mods":8}`。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,6 +36,14 @@ pub enum Action {
         #[serde(default)]
         fallback: Option<Box<Action>>,
     },
+    /// t3 code 小灶（计划 §三 必做 6）：走它自己的官方命令行。
+    /// `args` 原样传给 `t3`（不过 shell，提示词里带引号也不怕），如
+    /// `{"kind":"t3","args":["thread","send","<id>","继续"],"fallback":{"kind":"text","text":"继续"}}`。
+    T3 {
+        args: Vec<String>,
+        #[serde(default)]
+        fallback: Option<Box<Action>>,
+    },
 }
 
 /// 执行动作。`emit` 决定注入事件往哪儿投递（生产是 `inject::send`，测试是收集起来断言）。
@@ -50,11 +64,12 @@ pub fn exec(action: &Action, mut emit: impl FnMut(Injection)) -> Result<(), Stri
             let path = herdr::socket_path().ok_or("拿不到用户目录，定位不了 herdr socket")?;
             run_herdr(&path, method, params, fallback.as_deref(), &mut emit)?
         }
+        Action::T3 { args, fallback } => run_cli("t3", args, fallback.as_deref(), &mut emit)?,
     }
     Ok(())
 }
 
-/// 小灶指令 + 统一回落：连不上（或 herdr 拒绝）就跑保底动作，没配保底才报错。
+/// herdr 小灶：socket 调用 + 统一回落。
 fn run_herdr(
     path: &std::path::Path,
     method: &str,
@@ -62,15 +77,37 @@ fn run_herdr(
     fallback: Option<&Action>,
     emit: &mut dyn FnMut(Injection),
 ) -> Result<(), String> {
-    let result = herdr::call_at(path, method, params.clone());
+    let call =
+        herdr::call_at(path, method, params.clone()).map(|value| herdr::log_result(method, &value));
+    with_fallback("herdr", call, fallback, emit)
+}
+
+/// 命令行小灶（t3 这类）：找到命令、有界等它跑完，非零退出也算口子不通。
+fn run_cli(
+    program: &str,
+    args: &[String],
+    fallback: Option<&Action>,
+    emit: &mut dyn FnMut(Injection),
+) -> Result<(), String> {
+    let run = cli::find_binary(program)
+        .ok_or_else(|| format!("没找到 {program} 命令（装了吗？不在 PATH 或常见安装目录）"))
+        .and_then(|binary| cli::run(&binary, args, T3_TIMEOUT))
+        .map(|out| tracing::debug!(target: "remote::cli", program, out = %out, "小灶指令已执行"));
+    with_fallback(program, run, fallback, emit)
+}
+
+/// 计划的统一回落规则（§三 必做 6）：小灶口子不通就跑保底动作，没配保底才把错误交出去。
+fn with_fallback<T>(
+    deep: &str,
+    result: Result<T, String>,
+    fallback: Option<&Action>,
+    emit: &mut dyn FnMut(Injection),
+) -> Result<(), String> {
     match result {
-        Ok(value) => {
-            herdr::log_result(method, &value);
-            Ok(())
-        }
+        Ok(_) => Ok(()),
         Err(e) => match fallback {
             Some(fb) => {
-                tracing::warn!(target: "remote::herdr", method, "口子不通，回落保底动作：{e}");
+                tracing::warn!(target: "remote::actions", deep, "小灶口子不通，回落保底动作：{e}");
                 exec(fb, emit)
             }
             None => Err(e),
@@ -190,6 +227,34 @@ mod tests {
     }
 
     #[test]
+    fn cli_deep_dive_falls_back_when_the_binary_is_missing() {
+        let mut got = Vec::new();
+        run_cli(
+            "definitely-not-a-command-xyz",
+            &["thread".to_string(), "list".to_string()],
+            Some(&Action::Text {
+                text: "保底上屏".into(),
+            }),
+            &mut |i| got.push(i),
+        )
+        .expect("有保底就不该报错");
+        assert!(
+            matches!(&got[0], Injection::Text(t) if t == "保底上屏"),
+            "找不到命令要回落保底"
+        );
+    }
+
+    /// 真机自检：本机装了 t3 code 时验「命令找得到、能在超时内跑完」。
+    #[test]
+    #[ignore = "需要本机装了 t3 code"]
+    fn real_t3_answers_within_the_timeout() {
+        let binary = cli::find_binary("t3").expect("本机没找到 t3");
+        let out =
+            cli::run(&binary, &["--version".to_string()], T3_TIMEOUT).expect("t3 --version 该秒回");
+        println!("{} --version → {out}", binary.display());
+    }
+
+    #[test]
     fn json_shape_is_the_mapping_file_shape() {
         let a: Action = serde_json::from_str(r#"{"kind":"shortcut","key":4,"mods":8}"#).unwrap();
         assert_eq!(a, Action::Shortcut { key: 4, mods: 8 });
@@ -207,6 +272,17 @@ mod tests {
                     key: 4,
                     mods: mods::CMD
                 })),
+            }
+        );
+        let t3: Action = serde_json::from_str(
+            r#"{"kind":"t3","args":["thread","list"],"fallback":{"kind":"text","text":"x"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            t3,
+            Action::T3 {
+                args: vec!["thread".into(), "list".into()],
+                fallback: Some(Box::new(Action::Text { text: "x".into() })),
             }
         );
         // params / fallback 都可省略

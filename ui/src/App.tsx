@@ -149,6 +149,8 @@ export default function App() {
                 <Chip>runCommand</Chip>
                 <Sep />
                 <Chip>herdr</Chip>
+                <Sep />
+                <Chip>t3</Chip>
               </p>
             </div>
             <textarea
