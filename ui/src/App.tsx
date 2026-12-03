@@ -20,6 +20,7 @@ type KeyEdge = {
 
 type Perm = { id: string; label: string; granted: boolean; impact: string };
 type MappingFile = { raw: string; path: string; exists: boolean };
+type FrontTable = { front: string | null; bundle: string | null; table: string };
 
 const STATUS_TEXT: Record<Status["state"], string> = {
   scanning: "正在查找遥控器",
@@ -34,6 +35,7 @@ export default function App() {
   const [perms, setPerms] = useState<Perm[]>([]);
   const [keys, setKeys] = useState<KeyEdge[]>([]);
   const [mapping, setMapping] = useState<MappingFile | null>(null);
+  const [front, setFront] = useState<FrontTable | null>(null);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -47,6 +49,7 @@ export default function App() {
         setDraft(m.raw);
       })
       .catch((e) => setNotice({ kind: "bad", text: `读取映射表失败：${e}` }));
+    invoke<FrontTable>("remote_front").then(setFront).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -55,6 +58,7 @@ export default function App() {
       listen<KeyEdge>("remote://key", (e) =>
         setKeys((prev) => [e.payload, ...prev].slice(0, MAX_KEYS)),
       ),
+      listen<FrontTable>("remote://front", (e) => setFront(e.payload)),
     ];
     return () => {
       stop.forEach((p) => void p.then((f) => f()));
@@ -156,6 +160,11 @@ export default function App() {
                 <Sep />
                 <Chip>pointerMode</Chip>
               </p>
+              <p>
+                按应用换表：<Chip>tables/&lt;bundle-id&gt;.json</Chip>
+                <Sep />
+                按键覆盖默认表
+              </p>
             </div>
             <textarea
               aria-label="映射表 JSON"
@@ -168,6 +177,14 @@ export default function App() {
             {mapping && (
               <p className="mt-2 truncate text-[12px] text-faint" title={mapping.path}>
                 {mapping.exists ? "已存在" : "尚未创建"} · {mapping.path}
+              </p>
+            )}
+            {front && (
+              <p className="mt-1 truncate text-[12px] text-faint" title={front.table}>
+                前台 · {front.front ?? "读不到"} ·{" "}
+                {front.table === mapping?.path
+                  ? "默认表生效"
+                  : `专属表生效 ${front.table.split("/").pop()}`}
               </p>
             )}
           </Section>

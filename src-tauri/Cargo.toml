@@ -1,6 +1,6 @@
 [package]
 name = "remote-wand"
-version = "0.1.10"
+version = "0.1.11"
 edition = "2021"
 description = "蓝牙遥控器驱动的编码代理指挥器"
 
@@ -29,3 +29,19 @@ core-foundation = "0.10"
 core-graphics = "0.25"
 core-foundation = "0.10"
 enigo = "0.6"
+# 前台应用监听（计划必做 2）：NSWorkspace 的前台切换通知。objc2 系已在依赖树里（tauri 自带），
+# 这里只按需开用到的那几个类，不整包拉 AppKit。MIT。
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSString",
+  "NSNotification",
+  "NSOperation",
+  "block2",
+] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSWorkspace",
+  "NSRunningApplication",
+] }
+block2 = "0.6"

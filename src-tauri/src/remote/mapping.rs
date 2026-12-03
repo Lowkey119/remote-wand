@@ -5,6 +5,10 @@
 //!
 //! 表从 `~/Library/Application Support/remote-wand/mapping.json` 读（有则覆盖内置表），
 //! 编辑界面（S8）落地后由页面写这份文件。
+//!
+//! 按应用换表（计划 §三 必做 2）：前台 App 可以在 `tables/<bundle-id>.json` 放一份专属表，
+//! **默认表打底、专属表按键整体覆盖**——专属表里写了某个键就以它为准（含显式清空），
+//! 没写的键沿用默认表，所以专属表通常只有几行。
 
 use crate::remote::actions::Action;
 use crate::remote::keys::RemoteButton;
@@ -49,13 +53,70 @@ pub fn builtin() -> KeyMap {
     KeyMap::new()
 }
 
-/// 映射表文件路径（集中定义，别处不拼路径）。
+/// 配置目录（集中定义，别处不拼路径）。
+fn dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .map(|home| std::path::PathBuf::from(home).join("Library/Application Support/remote-wand"))
+}
+
+/// 映射表文件路径（默认表）。
 pub fn file() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(|home| {
-        std::path::PathBuf::from(home)
-            .join("Library/Application Support/remote-wand")
-            .join("mapping.json")
-    })
+    Some(dir()?.join("mapping.json"))
+}
+
+/// 默认表的人话标签（页面显示「当前生效表」用）。
+pub fn default_label() -> String {
+    file()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "内置默认表".into())
+}
+
+/// 某个前台 App 的专属表路径：`tables/<bundle-id>.json`。
+pub fn table_file(bundle: &str) -> Option<std::path::PathBuf> {
+    Some(
+        dir()?
+            .join("tables")
+            .join(format!("{}.json", sanitize(bundle)?)),
+    )
+}
+
+/// bundle id 要进文件名，只留安全字符（bundle id 本来就是字母数字加 `._-`）。
+fn sanitize(bundle: &str) -> Option<String> {
+    let kept: String = bundle
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect();
+    // 首尾的点一律去掉：文件名里就不可能出现 `..` 这类穿越，中间保留点（bundle id 本来就带点）。
+    let clean = kept.trim_matches('.').to_string();
+    (!clean.is_empty()).then_some(clean)
+}
+
+/// 生效表 = 默认表打底 + 专属表按键整体覆盖。
+pub fn overlay(default: &KeyMap, app: &KeyMap) -> KeyMap {
+    let mut merged = default.clone();
+    for (button, slots) in app {
+        merged.insert(*button, slots.clone());
+    }
+    merged
+}
+
+/// 读某个前台 App 的专属表；没有该文件回 `None`（不是错误，就是没配）。读坏了也回 `None`
+/// 并说破——宁可退回默认表，也不让一个写坏的专属表把遥控器变成没反应。
+pub fn load_app_table(bundle: &str) -> Option<KeyMap> {
+    let path = table_file(bundle)?;
+    let raw = std::fs::read_to_string(&path).ok()?;
+    match serde_json::from_str::<KeyMap>(&raw) {
+        Ok(map) => {
+            tracing::info!(target: "remote::mapping", path = %path.display(), keys = map.len(),
+                "已加载前台专属表");
+            Some(map)
+        }
+        Err(e) => {
+            tracing::error!(target: "remote::mapping", path = %path.display(),
+                "专属表读坏了，本轮用默认表：{e}");
+            None
+        }
+    }
 }
 
 /// 生效表 = 内置表 + 文件覆盖。文件读不到就用内置表，读坏了要明说而不是静默用旧的。
@@ -289,6 +350,60 @@ mod tests {
             .into_iter()
             .collect();
         assert!(lookup(&empty, RemoteButton::Back, Gesture::Click).is_none());
+    }
+
+    #[test]
+    fn app_table_paths_are_sanitized_and_overlay_replaces_per_key() {
+        assert_eq!(
+            sanitize("com.mitchellh.ghostty").as_deref(),
+            Some("com.mitchellh.ghostty")
+        );
+        assert_eq!(sanitize("../evil").as_deref(), Some("evil"));
+        assert_eq!(sanitize(""), None);
+        assert_eq!(sanitize(".."), None);
+        let path = table_file("com.apple.Terminal").unwrap();
+        assert!(path.ends_with("tables/com.apple.Terminal.json"), "{path:?}");
+
+        let mut default: KeyMap = BTreeMap::new();
+        default.insert(
+            RemoteButton::Up,
+            Slots {
+                click: Some(Action::OpenApp { name: "A".into() }),
+                double: Some(Action::OpenApp { name: "B".into() }),
+                long: None,
+            },
+        );
+        default.insert(
+            RemoteButton::Ok,
+            Slots {
+                click: Some(Action::OpenApp { name: "C".into() }),
+                ..Default::default()
+            },
+        );
+        let mut app: KeyMap = BTreeMap::new();
+        // 专属表只写 Up，且把 double 显式清空
+        app.insert(
+            RemoteButton::Up,
+            Slots {
+                click: Some(Action::OpenApp { name: "D".into() }),
+                ..Default::default()
+            },
+        );
+        let merged = overlay(&default, &app);
+        assert_eq!(merged.len(), 2, "没写到的键要原样留着");
+        assert_eq!(
+            merged[&RemoteButton::Up].click,
+            Some(Action::OpenApp { name: "D".into() })
+        );
+        assert_eq!(
+            merged[&RemoteButton::Up].double,
+            None,
+            "专属表写了这个键就整体覆盖"
+        );
+        assert_eq!(
+            merged[&RemoteButton::Ok].click,
+            Some(Action::OpenApp { name: "C".into() })
+        );
     }
 
     #[test]

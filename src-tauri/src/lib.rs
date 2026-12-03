@@ -19,6 +19,12 @@ fn remote_status(state: tauri::State<'_, RemoteState>) -> RemoteStatus {
     state.get()
 }
 
+/// 当前前台 App 与生效的映射表（页面初始值；后续变化走 `remote://front` 事件）。
+#[tauri::command]
+fn remote_front(state: tauri::State<'_, RemoteState>) -> remote::FrontTable {
+    state.front_table()
+}
+
 /// 授权体检（页面「一键检测」直读；缺项引导由 [`remote_perm_open`] 开对应面板）。
 #[tauri::command]
 fn remote_perms() -> Vec<remote::perms::Perm> {
@@ -69,11 +75,15 @@ pub fn run() {
             remote_perm_open,
             remote_mapping,
             remote_mapping_save,
+            remote_front,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             let state: RemoteState = (*handle.state::<RemoteState>()).clone();
-            remote::hid::spawn(handle, state);
+            remote::hid::spawn(handle.clone(), state.clone());
+            // 前台一换就换表（计划必做 2）：先读一次当前前台，别让页面开局空白。
+            state.apply_front(remote::front::frontmost(), Some(&handle));
+            remote::front::watch(move |front| state.apply_front(front, Some(&handle)));
             Ok(())
         })
         .run(tauri::generate_context!())

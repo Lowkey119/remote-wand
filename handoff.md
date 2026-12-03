@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.10**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.11**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5 前台换表），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -64,6 +64,16 @@
   分流点在 `hid.rs` 读线程的按下/释放两处，被模式接管的键不进手势判定。
   真机验了 `mouse_move_rel` 注入通路（挪 0 像素的自检 `--ignored`）。
 
+- **S5 前台换表**（计划必做 2）：`remote/front.rs` = 前台 App 监听。走 `NSWorkspace` 的
+  `NSWorkspaceDidActivateApplicationNotification`（objc2 + `RcBlock`，观察者 `mem::forget` 常驻，
+  观察者一丢通知就静默停掉），系统切前台时同步回调，**不轮询**。新依赖 `objc2` / `objc2-foundation` /
+  `objc2-app-kit` / `block2`（本就在依赖树里，编译只多 15s）。
+  换表规则在 `remote/hid.rs::apply_front`：**默认表打底 + 专属表按键整体覆盖**
+  （`tables/<bundle-id>.json`，bundle id 进文件名前过 `sanitize`，专属表读坏了回默认表并 error 说破），
+  所以专属表通常只有几行。页面新增 `remote_front` 命令 + `remote://front` 事件，映射表区底部显示
+  「前台 · XX · 默认表/专属表生效」。非 macOS 侧 `frontmost()` 如实回 `None`，不装成功。
+  **口径按 Q1 推荐的 A 路**：只认前台 App 的 bundle id；终端里跑 orca/t3/herdr 的二级识别等 Q1 拍板再补。
+
 - **S7 授权体检**：`remote/perms.rs`（辅助功能 `AXIsProcessTrusted` + 输入监控 `IOHIDCheckAccess`，
   各带「缺了会怎样」）+ 命令 `remote_perms` / `remote_perm_open`；启动缺项直接 warn 到日志。
 - **S6 手势→动作链路**：读线程读超时节拍驱动 `GestureTracker`，命中槽走 `actions::exec`。
@@ -76,8 +86,8 @@
 ## 待用户拍板
 
 `docs/plans/待用户确认.md` **Q1**：orca / t3 / herdr 的 TUI 形态跑在终端里，前台 bundle id 是终端的，
-「前台是 orca」认不出来 → S5 已挪表尾 blocked。推荐先按终端 bundle id 落地换表机制，
-会话级识别随深灶片再补。
+「前台是 orca」认不出来。**换表机制已按推荐的 A 路落地（S5 / 0.1.11）**，还差的是 B 级识别
+（终端标签页里跑的是哪家）与四张预置表的具体键位——那要 Q1 拍板口径，不猜。
 
 - 本机已配对「小米蓝牙语音遥控器」= `0x2717:0x32B8`，固件 2671，走 BLE。
 - 一次按键实测会**三条重复日志**，根因是 BLE 设备的多个 HID 集合在 hidapi 里塌成同一路径；
@@ -93,10 +103,10 @@
 
 ## 下一步
 
-S5 被 Q1 卡住（表尾 blocked）。S3 已拆成 S3a（done，0.1.6）/ S3b（电量，pending）。
-三家深灶（S9 herdr socket / S10 t3 命令行 / S11 orca ACP socket）全部落地，`Action` 现有 7 种动作。
-**队列里没有可自主推进的片了**：剩下 5 条全部卡在需要用户拍板的口径上（`docs/plans/待用户确认.md`）——
-Q1 前台身份怎么认（S5）、Q2 计划里的 orca 指哪个产品（S11 已按 orca-agent 落地，可能要补 CLI 路）、
+S3 已拆成 S3a（done，0.1.6）/ S3b（电量，pending）。
+三家深灶（S9 herdr socket / S10 t3 命令行 / S11 orca ACP socket）全部落地，`Action` 现有 8 种动作。
+**队列里 5 条 blocked 全部卡在需要用户拍板的口径上**（`docs/plans/待用户确认.md`）——
+Q1 前台身份的 B 级识别与预置表键位（S5 机制已落地）、Q2 计划里的 orca 指哪个产品（S11 已按 orca-agent 落地，可能要补 CLI 路）、
 Q3 语音触发口径（S12，推荐长按 Mic = 注入「按住 Fn」，要先给 `inject` 加按下/松开分离、给映射加按住/松开时机）、
 Q4 电量要不要新引 BLE 中心依赖（S3b）、Q5 Windows/Linux 注入要不要盲写 + 跨编译门禁（S14/S15）。
 拍板后把队列行改回 pending 插回原优先级位即可。
@@ -121,6 +131,13 @@ herdr 深灶**没能对真 herdr 发过一次请求**：本机没装 `herdr` CLI
 
 欠账三笔：① 独占模式 + 事件抑制账本（现在一直共享打开，绑了槽的键会「原生 + 动作」双份）；
 ② 映射表 UI 只做了 JSON 编辑器，逐键三槽的表单式编辑没做；③ S6 的「聚焦输入框」动作类型未落地（要 AX）。
+
+**③ 不用等拍板，是下一条可直接做的片**：`focusInput` 动作（计划必做 3 明列的动作类型）。
+先例在旧仓 `~/myllm/llm-switch-code/src-tauri/src/services/remote/axfocus.rs`（只读参考，不复制代码）：
+`AXUIElementCreateApplication(pid)` → 先读 `AXFocusedUIElement`，读不到再 BFS 找
+`AXTextField/AXTextArea/AXComboBox/AXSearchField` 并 `AXUIElementSetAttributeValue(el,"AXFocused",true)`；
+预算 MAX_NODES=250 / MAX_DEPTH=6 / 消息超时 0.2s；`#[link(name="ApplicationServices", kind="framework")]`
+手写 extern。本仓要自己写一份。
 
 ## 口径提醒
 

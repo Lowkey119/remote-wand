@@ -22,6 +22,7 @@ use hidapi::{HidApi, HidDevice};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use crate::remote::front::FrontApp;
 use crate::remote::inject;
 use crate::remote::keys::{now_millis, parse_usages, EdgeTracker, KeyEdge, RemoteButton};
 use crate::remote::profile::{self, DeviceProfile};
@@ -38,6 +39,20 @@ const USAGE_KEYBOARD: u16 = 0x06;
 /// 前端订阅的事件名。
 pub const EVENT_STATUS: &str = "remote://status";
 pub const EVENT_KEY: &str = "remote://key";
+/// 前台 App 变了 / 生效表换了。
+pub const EVENT_FRONT: &str = "remote://front";
+
+/// 当前前台与生效表（页面直读，也随 [`EVENT_FRONT`] 推）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontTable {
+    /// 前台 App 的人话名；读不到为 None
+    pub front: Option<String>,
+    /// 前台 App 的 bundle id（专属表就是按它找的）
+    pub bundle: Option<String>,
+    /// 当前生效的表：默认表或专属表的路径
+    pub table: String,
+}
 
 /// 通道状态，页面直读。
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -69,21 +84,95 @@ impl Default for RemoteStatus {
 #[derive(Clone, Default)]
 pub struct RemoteState {
     status: Arc<Mutex<RemoteStatus>>,
+    /// 页面编辑的默认表
+    default_map: Arc<Mutex<mapping::KeyMap>>,
+    /// 当前生效表 = 默认表打底 + 前台专属表覆盖
     map: Arc<Mutex<mapping::KeyMap>>,
+    /// 最近一次读到的前台 App（页面存表后要按它重算生效表）
+    last_front: Arc<Mutex<Option<FrontApp>>>,
+    front: Arc<Mutex<FrontTable>>,
 }
 
 impl RemoteState {
-    /// 起进程时建一次：把映射表文件读进共享状态。
+    /// 起进程时建一次：把默认表读进共享状态。
     pub fn startup() -> Self {
+        let default_map = mapping::load();
         Self {
             status: Arc::new(Mutex::new(RemoteStatus::default())),
-            map: Arc::new(Mutex::new(mapping::load())),
+            default_map: Arc::new(Mutex::new(default_map.clone())),
+            map: Arc::new(Mutex::new(default_map)),
+            last_front: Arc::new(Mutex::new(None)),
+            front: Arc::new(Mutex::new(FrontTable {
+                front: None,
+                bundle: None,
+                table: mapping::default_label(),
+            })),
         }
     }
 
-    /// 页面保存映射表后热加载。
+    /// 页面保存默认表后热加载：按当前前台重算生效表。
     pub fn set_map(&self, map: mapping::KeyMap) {
+        *self
+            .default_map
+            .lock()
+            .expect("remote default map poisoned") = map;
+        let front = self
+            .last_front
+            .lock()
+            .expect("remote front poisoned")
+            .clone();
+        self.apply_front(front, None);
+    }
+
+    /// 换表（计划 §三 必做 2）：前台是谁就把它那份专属表盖在默认表上，没有就退回默认表。
+    pub fn apply_front(&self, app: Option<FrontApp>, handle: Option<&AppHandle>) {
+        let bundle = app.as_ref().map(|f| f.bundle_id.clone());
+        let default = self
+            .default_map
+            .lock()
+            .expect("remote default map poisoned")
+            .clone();
+        let app_table = bundle.as_deref().and_then(mapping::load_app_table);
+        let (map, table) = match &app_table {
+            Some(table) => (
+                mapping::overlay(&default, table),
+                bundle
+                    .as_deref()
+                    .and_then(mapping::table_file)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "专属表".into()),
+            ),
+            None => (default, mapping::default_label()),
+        };
         *self.map.lock().expect("remote map poisoned") = map;
+        *self.last_front.lock().expect("remote front poisoned") = app.clone();
+        let next = FrontTable {
+            front: app.map(|f| f.name),
+            bundle,
+            table,
+        };
+        let changed = {
+            let mut cur = self.front.lock().expect("remote front poisoned");
+            let changed = *cur != next;
+            *cur = next.clone();
+            changed
+        };
+        if changed {
+            tracing::info!(target: "remote::front", front = next.front.as_deref().unwrap_or("读不到"),
+                table = %next.table, keys = self.keys(), "换表");
+            if let Some(handle) = handle {
+                let _ = handle.emit(EVENT_FRONT, &next);
+            }
+        }
+    }
+
+    /// 当前前台与生效表（页面初始值）。
+    pub fn front_table(&self) -> FrontTable {
+        self.front.lock().expect("remote front poisoned").clone()
+    }
+
+    fn keys(&self) -> usize {
+        self.map.lock().expect("remote map poisoned").len()
     }
 
     pub fn get(&self) -> RemoteStatus {

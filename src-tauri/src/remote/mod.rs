@@ -6,6 +6,7 @@
 
 pub mod actions;
 pub mod cli;
+pub mod front;
 pub mod herdr;
 pub mod hid;
 pub mod inject;
@@ -16,4 +17,4 @@ pub mod orca;
 pub mod perms;
 pub mod profile;
 
-pub use hid::{RemoteState, RemoteStatus};
+pub use hid::{FrontTable, RemoteState, RemoteStatus};
