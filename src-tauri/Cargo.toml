@@ -1,6 +1,6 @@
 [package]
 name = "remote-wand"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "蓝牙遥控器驱动的编码代理指挥器"
 
@@ -21,3 +21,11 @@ hidapi = "2.6"
 # 日志：按键通道的第一版验收面就是「按一下就有一行日志」。
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+core-foundation = "0.10"
+
+# 注入层（计划必做 4/5）：macOS 走 CGEvent，文本与鼠标走 enigo（其 macOS 后端就是
+# CGEventKeyboardSetUnicodeString / CGWarpMouseCursorPosition，是安全 Rust 的现成入口）。
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.25"
+core-foundation = "0.10"
+enigo = "0.6"

@@ -4,6 +4,7 @@
 //! 注入、映射表、深灶、语音按后续切片进本目录，不开第二套 I/O。
 
 pub mod hid;
+pub mod inject;
 pub mod keys;
 pub mod profile;
 
