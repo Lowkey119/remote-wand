@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.17**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5/S5b 前台换表与编辑入口 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.18**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5/S5b 前台换表与编辑入口 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -192,6 +192,16 @@ herdr 深灶**没能对真 herdr 发过一次请求**：本机没装 `herdr` CLI
 **跨编译实测**：`cargo check --target x86_64-pc-windows-msvc` 挂 hidapi 的 build.rs（缺 Windows SDK 头），
 `x86_64-unknown-linux-gnu` 挂 tauri 的 GTK 栈（缺系统库）——本机搭不起跨编译门禁，细节见 Q5。
 还欠一条：`mapping::dir()` 写死 `~/Library/Application Support`，跨平台要按平台走 APPDATA / XDG。
+
+**发布流水线一直是坏的（0.1.18 修）**：GitHub 上**一个 Release 都没有**，`release.yml` 从第一个 tag 起
+每个 tag 都在「构建安装包」这步红。本地复现出两个根因：
+① `beforeBuildCommand: "npm run build"` 的工作目录被 CLI 解析到**仓库根**（那里没有 package.json）→ npm ENOENT；
+   现在写成 `{ "script": "npm run build", "cwd": "../ui" }`（`beforeDevCommand` 同改）。
+② `bundle.active` 是 `false`，就算钩子修好也出不了包，而 workflow 的「收集产物」明确拒绝空产物。
+   现在 `active: true`，本地 `tauri build` 实测出 `remote-wand.app`（12.96 MiB）+
+   `remote-wand_0.1.17_aarch64.dmg`（3.45 MiB）。
+还有一处只能用户处理：`sync-gitee` 作业缺仓库 secret `GITEE_TOKEN` 会 exit 2（设计如此，不重试），
+所以整条 run 仍会红——GitHub Release 有包，Gitee 那边要用户去加 secret。
 
 ## 口径提醒
 
