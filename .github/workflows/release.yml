@@ -1,0 +1,191 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要发布的标签（如 v0.1.1）
+        required: true
+        default: v0.1.1
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+# 并发组带上 tag：手动补跑多个旧版本时不互相取消、也不串成一条长队。
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            label: macOS (Apple Silicon)
+          # Intel 包在 ARM runner 上交叉编译（llm-switch 同款口径：
+          # GitHub 已下线 macOS Intel 托管 runner，排队会拖死整个 run）。
+          - os: macos-latest
+            label: macOS (Intel)
+            rust_target: x86_64-apple-darwin
+          - os: windows-latest
+            label: Windows
+          - os: ubuntu-22.04
+            label: Linux
+
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      # 手动补跑旧版本时代码必须取那个 tag，否则编成 main 的代码。
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Linux 依赖
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev \
+            libayatana-appindicator3-dev libxdo-dev patchelf libssl-dev build-essential
+
+      - name: 前端
+        run: |
+          npm --prefix ui ci --no-audit --no-fund
+          npm --prefix ui run build
+
+      # 交叉编译才需要：ARM mac 上出 Intel 包（见上面矩阵注释）。
+      - name: 加 Rust 目标
+        if: matrix.rust_target
+        run: rustup target add ${{ matrix.rust_target }}
+
+      # 从 src-tauri 里跑，绕开仓库内其它 package.json 干扰 CLI 的项目探测
+      - name: 构建安装包
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.rust_target }}" ]; then
+            ../ui/node_modules/.bin/tauri build --target ${{ matrix.rust_target }}
+          else
+            ../ui/node_modules/.bin/tauri build
+          fi
+
+      - name: 收集产物
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          # 两处都找：workspace 根 target（bundle 落这里）与 src-tauri/target（单独构建路径）。
+          # 只认 bundle 目录，避免把 cargo 编出的测试/示例可执行文件当资产收走。
+          for d in target src-tauri/target; do
+            [ -d "$d" ] || continue
+            find "$d" -type f -path '*/bundle/*' \
+              \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \
+                 -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
+              -exec cp -f {} artifacts/ \; 2>/dev/null || true
+          done
+          ls -lh artifacts
+          # 空产物必须红着停，不许发只有源码的空 Release。
+          if [ -z "$(ls -A artifacts 2>/dev/null)" ]; then
+            echo "::error::没找到任何安装包产物（检查 bundle 路径），拒绝发布空 Release"
+            exit 1
+          fi
+
+      - name: 校验和
+        shell: bash
+        run: |
+          cd artifacts
+          # 文件名去空格与括号：label 是「macOS (Apple Silicon)」这种人类可读名。
+          slug=$(printf '%s' "${{ matrix.label }}" | tr -cd 'A-Za-z0-9._-')
+          out="SHA256SUMS-${slug}.txt"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum -- * > "$out"
+          elif command -v shasum >/dev/null 2>&1; then
+            shasum -a 256 -- * > "$out"
+          else
+            for f in *; do
+              h=$(certutil -hashfile "$f" SHA256 | sed -n 2p)
+              printf '%s  %s\n' "$h" "$f"
+            done > "$out"
+          fi
+          cat "$out"
+
+      - name: 取本版发布说明
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          {
+            echo "### 本版本改动 · What's new"
+            echo
+            # CHANGELOG/release-notes 脚本建立前降级为「无更新日志」，不许把出包弄红。
+            if [ -f scripts/release-notes.sh ] && [ -f CHANGELOG.md ]; then
+              bash scripts/release-notes.sh "$TAG"
+            else
+              echo "（本版本未附更新日志条目）"
+            fi
+            echo
+            echo "下载后请先核对同目录下的 \`SHA256SUMS-*.txt\`。"
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: 上传到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          body_path: release-notes.md
+          files: artifacts/*
+          # false 时 artifacts 空也照样建 Release（只有 Source code 的假发布）。
+          fail_on_unmatched_files: true
+
+  # 双仓口径：安装包同步成 Gitee Release 附件（正文下载链接即 gitee 直链）。
+  # 逻辑只在 scripts/gitee-release-sync.sh 一处（本地补跑与 CI 共用同一份）。
+  sync-gitee:
+    name: 同步 Gitee Release
+    needs: build
+    # 某个平台编不出来不能让 Gitee 颗粒无收：读 GitHub Release 上已存在的
+    # 资产，有几个算几个；整个 build 被 cancel 时不跑（人为中止不算发布）。
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 同步安装包与更新日志到 Gitee Release（失败自动重试）
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if [ -z "$GITEE_TOKEN" ]; then
+            echo "::error::缺仓库 secret GITEE_TOKEN，Gitee Release 没同步（GitHub Release 不受影响）"
+            exit 2   # 永久错误：不给 token 重试多少次都一样
+          fi
+          # 脚本幂等（附件按名字+大小只补缺失）；退出码 2=永久错立即红，1=瞬态退避续传。
+          # 12 轮退避约 80 分钟，仍失败可直接重跑本 job 续传。
+          delay=20; n=0
+          while :; do
+            n=$((n+1))
+            set +e
+            bash scripts/gitee-release-sync.sh "$TAG"
+            rc=$?
+            set -e
+            if [ "$rc" -eq 0 ]; then
+              echo "::notice::Gitee Release 同步成功（第 $n 次）"
+              break
+            fi
+            if [ "$rc" -eq 2 ]; then
+              echo "::error::永久性错误（rc=2：端点/凭证/产物问题），停止重试"
+              exit 2
+            fi
+            if [ "$n" -ge 12 ]; then
+              echo "::error::重试 $n 次（约 80 分钟）仍失败，最后 rc=$rc；重跑本 job 可从断点续传"
+              exit 1
+            fi
+            echo "第 $n 次同步失败（rc=$rc），${delay}s 后重试"
+            sleep "$delay"
+            delay=$((delay * 2))
+            [ "$delay" -gt 600 ] && delay=600
+          done

@@ -1,0 +1,49 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: install
+        working-directory: ui
+        run: npm ci
+      - name: typecheck
+        working-directory: ui
+        run: npx tsc --noEmit
+      - name: lint
+        working-directory: ui
+        run: npm run lint
+      - name: build
+        working-directory: ui
+        run: npm run build
+
+  rust:
+    # macOS 起步：第一版注入层是 macOS 专属（计划关键决策 5），
+    # Linux/Windows 的门禁等对应切片进来再加。
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: install ui（tauri codegen 需要 icons 与前端产物存在）
+        run: npm --prefix ui ci --no-audit --no-fund
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build

@@ -1,0 +1,17 @@
+[package]
+name = "remote-wand"
+version = "0.1.0"
+edition = "2021"
+description = "蓝牙遥控器驱动的编码代理指挥器"
+
+[lib]
+name = "remote_wand_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

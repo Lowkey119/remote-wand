@@ -1,0 +1,11 @@
+target/
+node_modules/
+dist/
+# 计划与文档只留本地，不参与 push（2026-12-03 用户口径）
+docs/
+.DS_Store
+*.log
+src-tauri/gen/
+.omc/
+# TS 增量构建缓存（本机产物，不入库）
+ui/tsconfig.tsbuildinfo
