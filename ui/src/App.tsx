@@ -97,6 +97,9 @@ export default function App() {
   }, [draft, table]);
 
   const dirty = mapping !== null && draft !== mapping.raw;
+  // 正在编辑的专属表以 `table` 为准：前台一换就跟着改标签的话，编辑器里那张表就没名字了
+  const appBundle = table ?? front?.bundle ?? null;
+  const appLabel = table && table !== front?.bundle ? table : (front?.front ?? front?.bundle ?? "");
 
   const switchTable = useCallback(
     (bundle: string | null) => {
@@ -179,13 +182,13 @@ export default function App() {
                 按键覆盖默认表
               </p>
             </div>
-            {front?.bundle && (
+            {appBundle && (
               <div className="mb-2 flex flex-wrap items-center gap-1" role="group" aria-label="编辑哪张映射表">
                 <Seg active={table === null} onClick={() => switchTable(null)}>
                   默认表
                 </Seg>
-                <Seg active={table === front.bundle} onClick={() => switchTable(front.bundle)}>
-                  {front.front ?? front.bundle} 专属表
+                <Seg active={table === appBundle} onClick={() => switchTable(appBundle)}>
+                  {appLabel} 专属表
                 </Seg>
               </div>
             )}
