@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-04
-- 当前版本：**v0.1.15**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5/S5b 前台换表与编辑入口 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.16**（S3a 重连 + S9/S10/S11 三家深灶 + S13 键鼠切换 + S5/S5b 前台换表与编辑入口 + S6b `focusInput`），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 
 ## 已落地
@@ -146,6 +146,16 @@ Q6 已补**旧仓核实口径**：`llm-switch-code/.../remote/hid.rs::open_devic
 而深灶动作最慢要等 5s（t3 有界等待）——前台切换回调在主线程里 `apply_front` 要拿同一把锁，
 存表也要拿，注入又是投主线程执行的，主线程一卡整个通道跟着停。改成只把动作 clone 出来、锁当场还。
 顺手扫了其余 `.lock()`：都是短临界区，没有第二处。
+
+**真机自检首次成批跑通（0.1.16 前，遥控器在线）**：`cargo test --lib -- --ignored` 9 条里过 8 条——
+`claims_the_paired_remote`（S2 认领）、`live_device_survives_prune_across_refresh`（S3a 不误杀在跑的读线程）、
+`injected_key_reaches_the_session`（S4 CGEvent 注入进会话）、`relative_mouse_move_is_accepted`（S13）、
+`real_t3_answers_within_the_timeout`（S10 找得到 t3）、`reads_the_frontmost_app` + `reads_a_real_element_tree`（S5/AX）。
+唯一红的是 `hands_focus_to_the_frontmost_input`：锁屏没有可交互前台，`AXFocusedApplication` 取不到，
+属环境不是缺陷（顺手把那条报错改成说破「锁屏/没有可交互前台，或辅助功能未授权」两种可能）。
+**S5 换表也做了端到端**：临时放一份 `tables/com.apple.loginwindow.json`（前台正是 loginwindow），
+起 app 后日志按顺序出「已加载映射表 keys=1 → 已加载前台专属表 keys=1 → 换表 table=.../tables/....json keys=2」，
+撤掉临时表后回到默认表。app 冒烟跑（`target/debug/remote-wand`，14s）零 panic 零 error。
 S3b 电量：旧仓走 BLE GATT 读电池服务 0x2A19（tokio + 中心栈），macOS 的 HID 侧读不到这只遥控器的电量
 （`ioreg -c IOHIDDevice -r` 里没有任何 battery 键），要新引 BLE 中心依赖（btleplug + tokio），开工前先确认口径。
 

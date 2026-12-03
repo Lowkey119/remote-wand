@@ -146,8 +146,8 @@ fn search(root: Ax) -> bool {
 pub fn focus_input() -> Result<(), String> {
     // SAFETY: 纯创建，返回的引用交给下面的 El 释放。
     let sys = El(unsafe { AXUIElementCreateSystemWide() });
-    let app =
-        copy_attr(sys.0, "AXFocusedApplication").ok_or("取不到前台应用（辅助功能未授权？）")?;
+    let app = copy_attr(sys.0, "AXFocusedApplication")
+        .ok_or("取不到前台应用（锁屏/没有可交互的前台，或辅助功能未授权）")?;
     // SAFETY: app.0 是合法元素，超时值是秒。目标可能是卡住的大 App，
     // 先给它定个消息超时，后面每次 AX 往返都有上限。返回值不影响后续调用。
     unsafe { AXUIElementSetMessagingTimeout(app.0, MSG_TIMEOUT) };
