@@ -9,8 +9,11 @@
 //!
 //! 共享模式下电源键仍会直通系统（旧仓靠设备级按键改写表中和，那是 powermap 切片的事），
 //! 行为与本模块存在时一致，不算回归，但要在日志里说清楚。
+//!
+//! 断线重连：设备消失时 `read_timeout` 可能永远返回 0 而不是报错，读线程靠不住，
+//! 死亡判定交给扫描节拍——路径从 `device_list` 里消失就剔除，读线程据此自己退出。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -103,9 +106,27 @@ impl RemoteState {
     }
 }
 
+/// 已打开路径 → 接管代数。同一路径被新读线程接管时代数递增，
+/// 老读线程据此认出自己已经过期（僵尸句柄会把同一份报告再投一遍）。
+type OpenPaths = HashMap<String, u64>;
+
 /// 统一取锁：同一句 poisoned 提示散落五处迟早写串。
-fn paths(open: &Arc<Mutex<HashSet<String>>>) -> std::sync::MutexGuard<'_, HashSet<String>> {
+fn paths(open: &Arc<Mutex<OpenPaths>>) -> std::sync::MutexGuard<'_, OpenPaths> {
     open.lock().expect("remote open paths poisoned")
+}
+
+/// 剔除本轮 `device_list` 里已消失的路径（掉线、关蓝牙、拔电池）。
+/// 纯函数，便于单测；返回被剔除的路径，调用方据此重开或把状态打回 scanning。
+fn prune_stale(open: &mut OpenPaths, present: &HashSet<String>) -> Vec<String> {
+    let stale: Vec<String> = open
+        .keys()
+        .filter(|path| !present.contains(path.as_str()))
+        .cloned()
+        .collect();
+    for path in &stale {
+        open.remove(path);
+    }
+    stale
 }
 
 /// 起一条常驻扫描线程（`setup` 里调一次）。
@@ -129,13 +150,23 @@ fn scan_loop(app: AppHandle, state: RemoteState) {
             return;
         }
     };
-    // 已打开的设备路径：读线程退出时摘掉，扫描线程据此重开。
-    let open: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    // 已打开的设备路径：读线程退出或设备消失时摘掉，扫描线程据此重开。
+    let open: Arc<Mutex<OpenPaths>> = Arc::new(Mutex::new(OpenPaths::new()));
+    let mut generation: u64 = 0;
+    // 是否曾成功接管过：据此区分「首次接管」和「重连成功」。
+    let mut had_connected = false;
     loop {
         if let Err(e) = api.refresh_devices() {
             tracing::warn!(target: "remote::hid", "设备刷新失败：{e}");
         }
-        scan_once(&api, &app, &state, &open);
+        scan_once(
+            &api,
+            &app,
+            &state,
+            &open,
+            &mut generation,
+            &mut had_connected,
+        );
         std::thread::sleep(SCAN_INTERVAL);
     }
 }
@@ -144,17 +175,22 @@ fn scan_once(
     api: &HidApi,
     app: &AppHandle,
     state: &RemoteState,
-    open: &Arc<Mutex<HashSet<String>>>,
+    open: &Arc<Mutex<OpenPaths>>,
+    generation: &mut u64,
+    had_connected: &mut bool,
 ) {
     let mut preferred: Vec<(String, CString, &'static DeviceProfile)> = Vec::new();
     let mut fallback: Vec<(String, CString, &'static DeviceProfile)> = Vec::new();
+    // 本轮系统实际列出的全部路径：判定「已打开的设备还在不在」的唯一依据。
+    let mut present: HashSet<String> = HashSet::new();
     for info in api.device_list() {
+        let path = info.path().to_string_lossy().into_owned();
+        present.insert(path.clone());
         let product = info.product_string().map(str::to_owned);
         let Some(prof) = profile::by_pnp(info.vendor_id(), info.product_id(), product.as_deref())
         else {
             continue;
         };
-        let path = info.path().to_string_lossy().into_owned();
         let entry = (path, info.path().to_owned(), prof);
         let is_keyboard =
             info.usage_page() == USAGE_PAGE_GENERIC_DESKTOP && info.usage() == USAGE_KEYBOARD;
@@ -166,6 +202,11 @@ fn scan_once(
     }
     preferred.append(&mut fallback);
 
+    let stale = prune_stale(&mut paths(open), &present);
+    for path in &stale {
+        tracing::warn!(target: "remote::hid", path = %path,
+            "设备已从系统消失，读线程将退出，等待重连");
+    }
     let mut opened_now: Option<&'static DeviceProfile> = None;
     let mut last_err: Option<String> = None;
     let mut found = false;
@@ -173,18 +214,30 @@ fn scan_once(
         found = true;
         // 先抢占路径再打开：BLE 设备的多个 HID 集合在 hidapi 里塌成同一路径，
         // 一个路径开多个句柄 = 同一份报告投递多次（真机实测一次按键三条日志）。
-        if !paths(open).insert(path.clone()) {
-            continue;
+        {
+            let mut guard = paths(open);
+            if guard.contains_key(&path) {
+                continue;
+            }
+            *generation += 1;
+            guard.insert(path.clone(), *generation);
         }
         match open_shared(api, &cpath) {
             Ok(dev) => {
+                let verb = if *had_connected {
+                    "已重新接管设备"
+                } else {
+                    "已接管设备"
+                };
+                *had_connected = true;
                 tracing::info!(target: "remote::hid", profile = prof.id, path = %path,
-                    "已接管设备（共享模式：系统照常收到事件，本模块只做旁路监听）");
+                    "{verb}（共享模式：系统照常收到事件，本模块只做旁路监听）");
                 opened_now = Some(prof);
                 let app = app.clone();
                 let paths = Arc::clone(open);
                 let map = state.map.clone();
-                std::thread::spawn(move || reader_thread(app, dev, prof, path, paths, map));
+                let gen = *generation;
+                std::thread::spawn(move || reader_thread(app, dev, prof, path, gen, paths, map));
             }
             Err(e) => {
                 // 没开成就把路径还回去，下一轮扫描还能重试。
@@ -243,7 +296,8 @@ fn reader_thread(
     dev: HidDevice,
     prof: &'static DeviceProfile,
     path: String,
-    open: Arc<Mutex<HashSet<String>>>,
+    generation: u64,
+    open: Arc<Mutex<OpenPaths>>,
     map: Arc<Mutex<mapping::KeyMap>>,
 ) {
     let mut buf = [0u8; 128];
@@ -255,6 +309,13 @@ fn reader_thread(
         match dev.read_timeout(&mut buf, READ_TIMEOUT_MS) {
             // 读节拍也驱动手势判定：长按到点、单击窗到期都可能正落在没有报告的间隙里。
             Ok(0) => {
+                // 设备消失时 read 可能永远返回 0 而不是报错，所以由扫描节拍判死：
+                // 路径被剔除（或被新读线程接管）就说明自己过期了，退出并释放句柄。
+                if !paths(&open).contains_key(&path) {
+                    tracing::warn!(target: "remote::hid", profile = prof.id,
+                        "读线程退出（设备已从系统消失）");
+                    break;
+                }
                 let now = Instant::now();
                 for (button, gesture) in gestures.tick(now) {
                     fire(&app, &map, prof, button, gesture);
@@ -302,10 +363,11 @@ fn reader_thread(
     }
     edges.clear();
     gestures.clear();
-    // 摘掉路径，扫描节拍（≤5s）会把它重开或把状态打回 scanning。
-    open.lock()
-        .expect("remote open paths poisoned")
-        .remove(&path);
+    // 只摘自己那一代：路径可能已被剔除并被新读线程接管，摘错会把在跑的读线程踢下线。
+    let mut guard = paths(&open);
+    if guard.get(&path) == Some(&generation) {
+        guard.remove(&path);
+    }
 }
 
 /// 一条边沿：先落日志（本切片的验收面），再推给前端。
@@ -362,6 +424,23 @@ fn gesture_label(gesture: mapping::Gesture) -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn prunes_paths_that_vanished_from_device_list() {
+        let mut open: OpenPaths = [("a", 1u64), ("b", 2)]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
+        let present: HashSet<String> = ["a", "c"].into_iter().map(str::to_owned).collect();
+        assert_eq!(prune_stale(&mut open, &present), vec!["b".to_string()]);
+        assert_eq!(
+            open.keys().cloned().collect::<Vec<_>>(),
+            vec!["a".to_string()]
+        );
+        // 设备都还在时一个都不该剔
+        let all: HashSet<String> = ["a", "b"].into_iter().map(str::to_owned).collect();
+        assert!(prune_stale(&mut open, &all).is_empty());
+    }
+
     /// 真机自检：需要遥控器已开机并与本机配对。
     /// `cargo test -- --ignored` 手动跑，CI 上没有实体设备，不进常规门禁。
     #[test]
@@ -379,5 +458,33 @@ mod tests {
         // 能打开就算链路通；按键事件得人手按，由页面实时流或日志复核。
         assert!(dev.read_timeout(&mut [0u8; 8], 10).is_ok());
         println!("已认领 {}（{}）", prof.display, prof.id);
+    }
+
+    /// 真机自检：重连判定的前提是路径字符串在 `refresh_devices` 前后稳定。
+    /// 变了就会把在跑的读线程误杀成掉线，所以这条必须在真机上跑一次。
+    #[test]
+    #[ignore = "需要真机：遥控器已开机且已配对"]
+    fn live_device_survives_prune_across_refresh() {
+        let claimed = |api: &HidApi| -> HashSet<String> {
+            api.device_list()
+                .filter(|info| {
+                    let product = info.product_string().map(str::to_owned);
+                    profile::by_pnp(info.vendor_id(), info.product_id(), product.as_deref())
+                        .is_some()
+                })
+                .map(|info| info.path().to_string_lossy().into_owned())
+                .collect()
+        };
+        let all = |api: &HidApi| -> HashSet<String> {
+            api.device_list()
+                .map(|info| info.path().to_string_lossy().into_owned())
+                .collect()
+        };
+        let mut api = HidApi::new().expect("HID 子系统");
+        let mut open: OpenPaths = claimed(&api).into_iter().map(|path| (path, 1u64)).collect();
+        assert!(!open.is_empty(), "没有已认领的设备：遥控器没开机/没配对？");
+        api.refresh_devices().expect("设备刷新");
+        let dropped = prune_stale(&mut open, &all(&api));
+        assert!(dropped.is_empty(), "在跑的设备被误判为掉线：{dropped:?}");
     }
 }
