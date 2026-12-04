@@ -135,25 +135,12 @@ jobs:
 
   # 双仓口径：安装包同步成 Gitee Release 附件（正文下载链接即 gitee 直链）。
   # 逻辑只在 scripts/gitee-release-sync.sh 一处（本地补跑与 CI 共用同一份）。
-  # Gitee 同步是可选集成：没配 secret 应当是「跳过」而不是把整条 run 弄红
-  # （红要留给真失败）。job 级 if 读不到 secrets 的内容，所以先探一次导成 output。
-  gitee-token-present:
-    name: 探测 Gitee 凭证
-    runs-on: ubuntu-22.04
-    outputs:
-      present: ${{ steps.check.outputs.present }}
-    steps:
-      - id: check
-        env:
-          TOKEN: ${{ secrets.GITEE_TOKEN }}
-        run: echo "present=$([ -n \"$TOKEN\" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
-
   sync-gitee:
     name: 同步 Gitee Release
-    needs: [build, gitee-token-present]
+    needs: build
     # 某个平台编不出来不能让 Gitee 颗粒无收：读 GitHub Release 上已存在的
     # 资产，有几个算几个；整个 build 被 cancel 时不跑（人为中止不算发布）。
-    if: ${{ !cancelled() && needs.gitee-token-present.outputs.present == 'yes' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -163,9 +150,11 @@ jobs:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          # 没配 secret 是配置状态、不是失败：说破并绿着过（红要留给真失败）。
+          # 走 ::warning:: 是因为它同时成为 annotation——匿名可读，代理也能查到原因。
           if [ -z "$GITEE_TOKEN" ]; then
-            echo "::error::缺仓库 secret GITEE_TOKEN，Gitee Release 没同步（GitHub Release 不受影响）"
-            exit 2   # 永久错误：不给 token 重试多少次都一样
+            echo "::warning::未配仓库 secret GITEE_TOKEN，跳过 Gitee Release 同步（GitHub Release 不受影响）"
+            exit 0
           fi
           # 脚本幂等（附件按名字+大小只补缺失）；退出码 2=永久错立即红，1=瞬态退避续传。
           # 12 轮退避约 80 分钟，仍失败可直接重跑本 job 续传。
