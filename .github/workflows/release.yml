@@ -31,10 +31,8 @@ jobs:
           - os: macos-latest
             label: macOS (Intel)
             rust_target: x86_64-apple-darwin
-          - os: windows-latest
-            label: Windows
-          - os: ubuntu-22.04
-            label: Linux
+          # Windows / Linux 不在矩阵里：这两平台的注入层尚未落地（S14/S15，待用户确认 Q5），
+          # 挂着就是每个 tag 都红一次的假失败——红久了就没人看了。对应切片落地时加回这两行。
 
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
@@ -47,13 +45,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Linux 依赖
-        if: matrix.os == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev \
-            libayatana-appindicator3-dev libxdo-dev patchelf libssl-dev build-essential
 
       - name: 前端
         run: |
@@ -144,12 +135,25 @@ jobs:
 
   # 双仓口径：安装包同步成 Gitee Release 附件（正文下载链接即 gitee 直链）。
   # 逻辑只在 scripts/gitee-release-sync.sh 一处（本地补跑与 CI 共用同一份）。
+  # Gitee 同步是可选集成：没配 secret 应当是「跳过」而不是把整条 run 弄红
+  # （红要留给真失败）。job 级 if 读不到 secrets 的内容，所以先探一次导成 output。
+  gitee-token-present:
+    name: 探测 Gitee 凭证
+    runs-on: ubuntu-22.04
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - id: check
+        env:
+          TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: echo "present=$([ -n \"$TOKEN\" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+
   sync-gitee:
     name: 同步 Gitee Release
-    needs: build
+    needs: [build, gitee-token-present]
     # 某个平台编不出来不能让 Gitee 颗粒无收：读 GitHub Release 上已存在的
     # 资产，有几个算几个；整个 build 被 cancel 时不跑（人为中止不算发布）。
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.gitee-token-present.outputs.present == 'yes' }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
