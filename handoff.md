@@ -231,14 +231,19 @@ S15 Linux 注入 全部改 `skipped`，理由与复活方式记在队列备注�
 + `_x64.dmg`（3.70 MB）+ 两份 SHA256SUMS；新加的「探测 Gitee 凭证」作业也绿。整条 run 仍红，
 **唯一红点只剩「同步 Gitee Release」**，也就是红现在都是真失败，不再是已知未落地平台的噪音。
 
-**纠正一条错误归因**：那条腿此前记的是「缺仓库 secret `GITEE_TOKEN`」，**是错的**——那是照脚本的
-exit 2 设计推的，没读过日志。新加的探测作业证明了 secret 有值（没值的话整条腿会被跳过而不是跑起来），
-它是**真的跑起来之后失败**。本机匿名读 `gitee.com/api/v5/repos/lowkey110/remote-wand/releases`
-回 `Not Found Project`（Gitee 对私有仓就是这么答），所以最可能是 **token 本身不被 API 认**：
-钥匙串里那条 `gitee.com`（acct=lowkey110）是 git 推送用的凭证，未必是 Gitee「私人令牌」，
-或令牌缺 `projects` 作用域 → Gitee 返 4xx → 脚本按设计 rc=2 立即红、不重试。
-要坐实只差一步：打开该 job 日志看第一行 `失败：…`（脚本已把 token 打码），或给 `gh` 登录我自己读。
-本机想用钥匙串复现跑不通——`security find-internet-password -s gitee.com -w` 在无 GUI 授权的环境里直接挂住。
+**Gitee 同步那条腿的真相（v0.1.21 定案）**：v0.1.20 复核时两条 macOS 腿绿、Release 出包，
+唯一红点还是它。它的 **annotation 匿名可读**（`GET /repos/{o}/{r}/check-runs/{job_id}/annotations`），
+里面明写「缺仓库 secret `GITEE_TOKEN`」——所以 secret 真没配，我上一版为它加的跨 job 探测门
+（`needs.gitee-token-present.outputs.present`）**没按预期放行**，本机既读不到日志正文、
+也验证不了表达式语义，留着就是段猜出来的机制，撤了。
+改成能验证的简单做法：缺 token 就在作业内 `::warning::` 说破并 `exit 0`——配置没到位是状态不是失败，
+红留给真失败（rc=1/2 照旧红）。**v0.1.21 整条 release 首次全绿**（run 47251826985：
+macOS ARM + Intel + 同步 Gitee 三条腿都 success），产物 `remote-wand_0.1.21_aarch64.dmg`（3.61 MB）
++ `_x64.dmg`（3.70 MB）+ 两份 SHA256SUMS，那条 warning annotation 也在。
+
+**可复用的招**：GitHub Actions 的**日志正文**匿名读不到（要登录），但 **annotations 匿名可读**。
+所以关键诊断别只 `echo`，要走 `echo "::error::…"` / `"::warning::…"`，它同时成为 annotation，
+代理不登录也能查到原因。本仓的 Gitee 守卫已照此改。
 
 ## 口径提醒
 
