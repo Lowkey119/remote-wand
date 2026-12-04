@@ -218,6 +218,20 @@ Windows 与 Linux 两条腿仍红在 `tauri build`（这两平台本就未落地
 > **Q4**（电量依赖）> **Q2**（orca 指哪个）> **Q5**（Win/Linux，低优先级）。
 另有两件只有用户能推：给仓库加 `GITEE_TOKEN` secret（Gitee Release 同步）、`gh` 登录（读 Win/Linux 的 CI 日志正文）。
 
+**用户指示「跳过」待拍板五条（0.1.20）**：S16 四张预置表 / S12 语音 / S3b 电量 / S14 Windows 注入 /
+S15 Linux 注入 全部改 `skipped`，理由与复活方式记在队列备注与 `docs/plans/切片跳过台账.md`
+（都不是做砸，是等 Q3~Q6 拍板；拍板后改回 pending 插回原位）。
+**跳过的直接后果已修**：`release.yml` 矩阵还挂着 Windows / Linux 两条腿，注入层没落地就是
+每个 tag 必红一次的假失败——矩阵已只留 macOS（ARM + Intel 交叉编译），Linux 依赖步骤随之删掉。
+`同步 Gitee Release` 此前缺 secret 就 exit 2 把整条 run 弄红；可选集成没配应当是「跳过」不是红，
+所以加了 `gitee-token-present` 探测作业把 secret 有无导成 output 再 gate（job 级 `if` 读不到
+`secrets` 的内容，只能这么绕），探测表达式本地验过（空→no、有值→yes）。
+**v0.1.20 的 CI 复核没做成**：tag 与 main 都推到了 GitHub（`ls-remote` 复核 `bed5d2ad`），
+但该 commit 的 check-runs 为 0——main 推送和 tag 推送都没触发 workflow，而上一个 commit 的 ci 正常跑过。
+本机读不到 Actions 的设置面，判断不了原因（要登录看 Settings → Actions）。
+所以「流水线只出 macOS 就绿」这条**目前只是推理，没实测**；用户可在 Actions 页对 `v0.1.20`
+手动 workflow_dispatch 复验，或随手推一个提交看 ci 是否回来。
+
 ## 口径提醒
 
 - `docs/` 只留本地、不入库；队列唯一真相是 `docs/plans/队列.md`。
