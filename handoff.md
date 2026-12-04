@@ -226,11 +226,19 @@ S15 Linux 注入 全部改 `skipped`，理由与复活方式记在队列备注�
 `同步 Gitee Release` 此前缺 secret 就 exit 2 把整条 run 弄红；可选集成没配应当是「跳过」不是红，
 所以加了 `gitee-token-present` 探测作业把 secret 有无导成 output 再 gate（job 级 `if` 读不到
 `secrets` 的内容，只能这么绕），探测表达式本地验过（空→no、有值→yes）。
-**v0.1.20 的 CI 复核没做成**：tag 与 main 都推到了 GitHub（`ls-remote` 复核 `bed5d2ad`），
-但该 commit 的 check-runs 为 0——main 推送和 tag 推送都没触发 workflow，而上一个 commit 的 ci 正常跑过。
-本机读不到 Actions 的设置面，判断不了原因（要登录看 Settings → Actions）。
-所以「流水线只出 macOS 就绿」这条**目前只是推理，没实测**；用户可在 Actions 页对 `v0.1.20`
-手动 workflow_dispatch 复验，或随手推一个提交看 ci 是否回来。
+**v0.1.20 已 CI 复核（run 47242306490）**：GitHub Actions 只是排队排了会儿（推送后十几分钟才排上，
+别以为没触发），跑完是——两条 macOS 腿**都绿**，Release 出包 `remote-wand_0.1.20_aarch64.dmg`（3.61 MB）
++ `_x64.dmg`（3.70 MB）+ 两份 SHA256SUMS；新加的「探测 Gitee 凭证」作业也绿。整条 run 仍红，
+**唯一红点只剩「同步 Gitee Release」**，也就是红现在都是真失败，不再是已知未落地平台的噪音。
+
+**纠正一条错误归因**：那条腿此前记的是「缺仓库 secret `GITEE_TOKEN`」，**是错的**——那是照脚本的
+exit 2 设计推的，没读过日志。新加的探测作业证明了 secret 有值（没值的话整条腿会被跳过而不是跑起来），
+它是**真的跑起来之后失败**。本机匿名读 `gitee.com/api/v5/repos/lowkey110/remote-wand/releases`
+回 `Not Found Project`（Gitee 对私有仓就是这么答），所以最可能是 **token 本身不被 API 认**：
+钥匙串里那条 `gitee.com`（acct=lowkey110）是 git 推送用的凭证，未必是 Gitee「私人令牌」，
+或令牌缺 `projects` 作用域 → Gitee 返 4xx → 脚本按设计 rc=2 立即红、不重试。
+要坐实只差一步：打开该 job 日志看第一行 `失败：…`（脚本已把 token 打码），或给 `gh` 登录我自己读。
+本机想用钥匙串复现跑不通——`security find-internet-password -s gitee.com -w` 在无 GUI 授权的环境里直接挂住。
 
 ## 口径提醒
 
