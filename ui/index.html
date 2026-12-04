@@ -5,6 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>remote-wand</title>
   </head>
+  <script>
+    // 首帧前定好明暗，否则深色档下会先白一下。
+    try {
+      var p = localStorage.getItem("remote-wand.theme") || "system";
+      var d = p === "dark" || (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = d ? "dark" : "light";
+    } catch (e) {}
+  </script>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

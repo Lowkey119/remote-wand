@@ -27,6 +27,42 @@ pub enum RemoteButton {
 }
 
 impl RemoteButton {
+    /// 稳定 id（与 serde 名一致：映射表文件里就是这个串）。页面拿它当键表主键。
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Up => "up",
+            Self::Down => "down",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Ok => "ok",
+            Self::Back => "back",
+            Self::Home => "home",
+            Self::Menu => "menu",
+            Self::Power => "power",
+            Self::VolumeUp => "volumeUp",
+            Self::VolumeDown => "volumeDown",
+            Self::Tv => "tv",
+            Self::Mic => "mic",
+        }
+    }
+
+    /// 全部逻辑键（页面键表的兜底全集：还没连上设备时按这份画）。
+    pub const ALL: [Self; 13] = [
+        Self::Power,
+        Self::Up,
+        Self::Left,
+        Self::Ok,
+        Self::Right,
+        Self::Down,
+        Self::Back,
+        Self::Home,
+        Self::Menu,
+        Self::VolumeUp,
+        Self::VolumeDown,
+        Self::Tv,
+        Self::Mic,
+    ];
+
     /// 日志用的中文名。页面 i18n 随设置界面切片进，这里先服务日志。
     pub fn label(self) -> &'static str {
         match self {
@@ -45,6 +81,35 @@ impl RemoteButton {
             Self::Mic => "语音",
         }
     }
+}
+
+/// 页面键表的一项：`id` 即映射表里的键名，`label` 是人话名。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyInfo {
+    pub id: &'static str,
+    pub label: &'static str,
+}
+
+/// 某份档案的键表（页面据此只画这台设备真有的键）。
+pub fn infos(keys: &[(u16, RemoteButton)]) -> Vec<KeyInfo> {
+    keys.iter()
+        .map(|(_, b)| KeyInfo {
+            id: b.id(),
+            label: b.label(),
+        })
+        .collect()
+}
+
+/// 全部逻辑键（未连设备时的兜底键表）。
+pub fn all_infos() -> Vec<KeyInfo> {
+    RemoteButton::ALL
+        .iter()
+        .map(|b| KeyInfo {
+            id: b.id(),
+            label: b.label(),
+        })
+        .collect()
 }
 
 /// 一条按键边沿事件：`button` 为 `None` = 键表里还没有这个 usage（未知键，照实上报）。
@@ -135,6 +200,19 @@ mod tests {
         assert_eq!(t.apply(&[0x28]), (vec![0x28], vec![]));
         assert_eq!(t.apply(&[0x28]), (vec![], vec![]));
         assert_eq!(t.apply(&[]), (vec![], vec![0x28]));
+    }
+
+    /// `id()` 是手写的、serde 名是派生的，两者必须一致——页面与映射表文件靠同一个串。
+    #[test]
+    fn id_matches_serde_name() {
+        for b in RemoteButton::ALL {
+            let got = serde_json::to_value(b)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_eq!(got, b.id(), "键 {b:?} 的 id 与 serde 名不一致");
+        }
     }
 
     #[test]

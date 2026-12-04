@@ -69,6 +69,68 @@ fn remote_mapping_save(
     Ok(map.len())
 }
 
+/// 键表（页面据此只画这台设备真有的键）：连上了就报该档案的键，没连上给全集兜底。
+#[tauri::command]
+fn remote_keys(state: tauri::State<'_, RemoteState>) -> Vec<remote::keys::KeyInfo> {
+    state
+        .get()
+        .profile
+        .and_then(|id| remote::profile::PROFILES.iter().find(|p| p.id == id))
+        .map(|p| remote::keys::infos(p.keys))
+        .unwrap_or_else(remote::keys::all_infos)
+}
+
+/// 手势判定窗（双击窗 / 长按阈值）。
+#[tauri::command]
+fn remote_timing() -> remote::mapping::Timing {
+    remote::mapping::timing()
+}
+
+#[tauri::command]
+fn remote_timing_set(double_ms: u64, long_ms: u64) -> Result<remote::mapping::Timing, String> {
+    remote::mapping::set_timing(remote::mapping::Timing { double_ms, long_ms })
+}
+
+/// 预存方案清单（`schemes/*.json`，内容就是一张映射表）。
+#[tauri::command]
+fn remote_schemes() -> Vec<remote::mapping::Scheme> {
+    remote::mapping::list_schemes()
+}
+
+/// 把当前编辑的表另存为方案：先校验再落盘，坏 JSON 不配进方案库。
+#[tauri::command]
+fn remote_scheme_save(name: String, raw: String) -> Result<remote::mapping::Scheme, String> {
+    let path = remote::mapping::scheme_file(&name)
+        .ok_or("方案名不合法（别用路径分隔符或点开头的名字）")?;
+    let map = remote::mapping::save_at(path.clone(), &raw)?;
+    Ok(remote::mapping::Scheme {
+        name: name.trim().to_string(),
+        path: path.display().to_string(),
+        keys: Some(map.len()),
+    })
+}
+
+/// 读某个方案的原文（页面「载入」时填回编辑器）。
+#[tauri::command]
+fn remote_scheme_load(name: &str) -> Result<remote::mapping::MappingFile, String> {
+    let path = remote::mapping::scheme_file(name).ok_or("方案名不合法")?;
+    if !path.exists() {
+        return Err("没有这个方案".to_string());
+    }
+    Ok(remote::mapping::read_at(path))
+}
+
+#[tauri::command]
+fn remote_scheme_delete(name: &str) -> Result<(), String> {
+    remote::mapping::delete_scheme(name)
+}
+
+/// 键鼠模式（S13 的页面入口）：`nav` / `mouse` / `toggle`。
+#[tauri::command]
+fn remote_pointer_mode(to: &str) -> Result<&'static str, String> {
+    remote::mode::set(to)
+}
+
 /// bundle id → 专属表路径；认不出身份（空 id、拿不到用户目录）就说破，不要写到一个没名字的文件里。
 fn table_path(bundle: &str) -> Result<std::path::PathBuf, String> {
     remote::mapping::table_file(bundle)
@@ -85,6 +147,8 @@ pub fn run() {
         .with_target(true)
         .init();
 
+    remote::mapping::load_timing();
+
     // 权限缺了不会报错、只会静默失灵，所以启动就先读一遍并在日志里说破。
     for label in remote::perms::missing() {
         tracing::warn!(target: "remote::perms", "未授权：{label}（相关功能会静默失灵）");
@@ -100,6 +164,14 @@ pub fn run() {
             remote_mapping,
             remote_mapping_save,
             remote_front,
+            remote_keys,
+            remote_timing,
+            remote_timing_set,
+            remote_schemes,
+            remote_scheme_save,
+            remote_scheme_load,
+            remote_scheme_delete,
+            remote_pointer_mode,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

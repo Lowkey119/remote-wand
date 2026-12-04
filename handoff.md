@@ -107,6 +107,25 @@
   全程零说明；现在按下边沿会 warn 一句。同一段文档称「不抢独占是因为注入层（S4）还没落地」，
   而 S4 早在 0.1.2 就落地了，真正的卡点是 **Q6 待用户拍板**，口径已照实改写（绑槽键双份的事实也写进文档）。
 
+- **S8c 设置界面重做（本轮，未提交）**：深浅主题 + 四个页签（按键映射 / 预存方案 / 键时序 / 设备与授权），
+  把 llm-switch 遥控器页的定制深度搬过来，只接后端真有的能力。
+  - **主题**：偏好（跟随系统 / 浅色 / 深色）存 `localStorage`，`styles.css` 的暗色档改挂 `:root[data-theme="dark"]`，
+    `index.html` 内联脚本在首帧前写好 `data-theme`（否则深色档先白一下）。
+  - **逐键三槽表单编辑**（补 S6 欠账②）：`ui/src/KeyMapPanel.tsx` 画遥控器本体 + 左右键卡（每键三槽），
+    实时按键点亮对应的键；`KeyEdge.button` 从中文 label 改成稳定 id，新增 `remote_keys` 命令按档案给键表
+    （`keys.rs::id()` 手写的，配了单测断言它与 serde 名一致）。
+  - **动作编辑器** `ui/src/ActionEditor.tsx`：9 种动作全覆盖，深灶带 params JSON + 保底动作递归位；
+    快捷键走录制（`shortcut.ts` 自带 kVK 表与 ⌃⌥⇧⌘ 位图，与 `inject::mods` 同源）。
+  - 表单与 JSON 两个视图共用一份草稿（`action.ts` 的 `parseMap`/`serializeMap`，写回时清掉空槽空键）。
+  - **预存方案**：`schemes/<name>.json` 整表快照，新命令 `remote_schemes` / `_save` / `_load` / `_delete`
+    （复用 `mapping::read_at`/`save_at`，方案名过 `scheme_slug` 挡路径穿越，中文名单独放行）。
+  - **键时序**：双击窗 / 长按阈值从编译期常量改成运行值（`AtomicU64` + `timing.json` 落盘 + 启动 `load_timing`），
+    页面滑杆只给 120–800 / 300–1500ms；实时按键流带相邻间隔，用来标定窗口。
+  - **键鼠模式**：`RemoteStatus` 加 `pointer` 字段 + `remote_pointer_mode` 命令（S13 第一次有界面入口）。
+  - **没做**（后端没有对应能力，界面不造假状态）：语音坞/转写（S12 等 Q3）、电量（S3b 等 Q4）、
+    宏与动作序列、快速面板（都是计划里的再做项）。
+  - 核对法：临时给 `main.tsx` 挂 invoke mock + 无头 Chrome，四个页签 × 明暗 × 760/1180 宽都截过，无溢出无重叠。
+
 ## 待用户拍板
 
 `docs/plans/待用户确认.md` **Q1**：orca / t3 / herdr 的 TUI 形态跑在终端里，前台 bundle id 是终端的，

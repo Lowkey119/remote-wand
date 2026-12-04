@@ -65,6 +65,8 @@ pub struct RemoteStatus {
     pub display: Option<&'static str>,
     /// `shared` 共享打开 / `none` 未打开
     pub mode: &'static str,
+    /// 方向键当前模式：`nav` 导航 / `mouse` 鼠标（S13，页面据此显示与切换）
+    pub pointer: &'static str,
     pub detail: Option<String>,
 }
 
@@ -75,6 +77,7 @@ impl Default for RemoteStatus {
             profile: None,
             display: None,
             mode: "none",
+            pointer: "nav",
             detail: None,
         }
     }
@@ -183,11 +186,18 @@ impl RemoteState {
     }
 
     pub fn get(&self) -> RemoteStatus {
-        self.status.lock().expect("remote status poisoned").clone()
+        RemoteStatus {
+            pointer: mode::id(),
+            ..self.status.lock().expect("remote status poisoned").clone()
+        }
     }
 
     /// 只在状态真的变了才推事件：扫描节拍每 5s 跑一次，照发就是刷屏。
     fn set(&self, next: RemoteStatus, app: Option<&AppHandle>) {
+        let next = RemoteStatus {
+            pointer: mode::id(),
+            ..next
+        };
         let changed = {
             let mut cur = self.status.lock().expect("remote status poisoned");
             let changed = *cur != next;
@@ -354,6 +364,7 @@ fn scan_once(
                     profile: Some(prof.id),
                     display: Some(prof.display),
                     mode: "shared",
+                    pointer: mode::id(),
                     detail: None,
                 },
                 Some(app),
@@ -481,17 +492,17 @@ fn reader_thread(
 
 /// 一条边沿：先落日志（本切片的验收面），再推给前端。
 fn emit_key(app: &AppHandle, prof: &'static DeviceProfile, edge: &'static str, usage: u16) {
-    let button = prof.key_of(usage).map(|b| b.label());
+    let button = prof.key_of(usage);
     tracing::info!(target: "remote::key", profile = prof.id, edge,
         usage = format!("{usage:#04x}"),
-        key = button.unwrap_or("未知键"),
+        key = button.map(RemoteButton::label).unwrap_or("未知键"),
         "遥控器按键");
     let _ = app.emit(
         EVENT_KEY,
         KeyEdge {
             edge,
             usage: format!("{usage:#04x}"),
-            button,
+            button: button.map(RemoteButton::id),
             profile: prof.id,
             at: now_millis(),
         },

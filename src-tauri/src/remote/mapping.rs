@@ -14,12 +14,94 @@ use crate::remote::actions::Action;
 use crate::remote::keys::RemoteButton;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// 双击窗：松开后再等这么久，没有第二次按下就结算成单击。
-pub const DOUBLE_WINDOW: Duration = Duration::from_millis(300);
+pub const DOUBLE_WINDOW_MS: u64 = 300;
 /// 长按阈值：按住到点即判长按（不等松开）。
-pub const LONG_HOLD: Duration = Duration::from_millis(550);
+pub const LONG_HOLD_MS: u64 = 550;
+pub const DOUBLE_WINDOW: Duration = Duration::from_millis(DOUBLE_WINDOW_MS);
+pub const LONG_HOLD: Duration = Duration::from_millis(LONG_HOLD_MS);
+
+/// 判定窗的运行值（毫秒）：页面可改并落盘 `timing.json`，默认就是上面的常量。
+static DOUBLE_MS: AtomicU64 = AtomicU64::new(DOUBLE_WINDOW_MS);
+static LONG_MS: AtomicU64 = AtomicU64::new(LONG_HOLD_MS);
+
+/// 判定窗只给区间，越界一律截到边界：手速是身体差异，但自由数只会让人把判定调到不可理喻。
+const DOUBLE_MIN: u64 = 120;
+const DOUBLE_MAX: u64 = 800;
+const LONG_MIN: u64 = 300;
+const LONG_MAX: u64 = 1500;
+
+/// 手势判定窗（页面直读/直写）。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Timing {
+    pub double_ms: u64,
+    pub long_ms: u64,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            double_ms: DOUBLE_WINDOW_MS,
+            long_ms: LONG_HOLD_MS,
+        }
+    }
+}
+
+/// 截到合法区间（页面与后端同口径：越界不报错，截到边界）。
+fn clamp_timing(t: Timing) -> Timing {
+    Timing {
+        double_ms: t.double_ms.clamp(DOUBLE_MIN, DOUBLE_MAX),
+        long_ms: t.long_ms.clamp(LONG_MIN, LONG_MAX),
+    }
+}
+
+/// 当前判定窗。
+pub fn timing() -> Timing {
+    Timing {
+        double_ms: DOUBLE_MS.load(Ordering::Relaxed),
+        long_ms: LONG_MS.load(Ordering::Relaxed),
+    }
+}
+
+/// 改判定窗：先截再落盘再生效（落盘失败也照样生效本轮，错误照实交出去）。
+pub fn set_timing(next: Timing) -> Result<Timing, String> {
+    let t = clamp_timing(next);
+    DOUBLE_MS.store(t.double_ms, Ordering::Relaxed);
+    LONG_MS.store(t.long_ms, Ordering::Relaxed);
+    let raw = serde_json::to_string_pretty(&t).map_err(|e| e.to_string())?;
+    let path = timing_file().ok_or("拿不到用户目录")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
+    }
+    std::fs::write(&path, raw).map_err(|e| format!("写入失败：{e}"))?;
+    tracing::info!(target: "remote::mapping", double_ms = t.double_ms, long_ms = t.long_ms, "手势判定窗已更新");
+    Ok(t)
+}
+
+/// 起进程时读回上次的判定窗；读不到或读坏了都用默认值，不因此报错。
+pub fn load_timing() {
+    let Some(path) = timing_file() else { return };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    match serde_json::from_str::<Timing>(&raw) {
+        Ok(t) => {
+            let t = clamp_timing(t);
+            DOUBLE_MS.store(t.double_ms, Ordering::Relaxed);
+            LONG_MS.store(t.long_ms, Ordering::Relaxed);
+        }
+        Err(e) => tracing::error!(target: "remote::mapping", path = %path.display(),
+            "判定窗配置读坏了，本轮用默认值：{e}"),
+    }
+}
+
+fn timing_file() -> Option<std::path::PathBuf> {
+    Some(dir()?.join("timing.json"))
+}
 
 /// 一个键的三槽绑定。全空 = 该键不接管（共享模式下原样透传给系统）。
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -187,6 +269,76 @@ pub fn save_at(path: std::path::PathBuf, raw: &str) -> Result<KeyMap, String> {
     Ok(map)
 }
 
+/// 一份预存方案：名字 + 路径 + 键数（`None` = 这份文件读坏了，页面照实说）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scheme {
+    pub name: String,
+    pub path: String,
+    pub keys: Option<usize>,
+}
+
+/// 预存方案目录（与映射表同一个配置目录）。
+fn scheme_dir() -> Option<std::path::PathBuf> {
+    Some(dir()?.join("schemes"))
+}
+
+/// 某个预存方案的文件路径。
+pub fn scheme_file(name: &str) -> Option<std::path::PathBuf> {
+    Some(scheme_dir()?.join(format!("{}.json", scheme_slug(name)?)))
+}
+
+/// 方案名要进文件名：挡掉路径分隔、`..`、隐藏文件与首尾空白，其余（含中文）照留。
+fn scheme_slug(name: &str) -> Option<String> {
+    let clean = name.trim();
+    let ok = !clean.is_empty()
+        && !clean.starts_with('.')
+        && !clean.contains('/')
+        && !clean.contains('\\')
+        && !clean.contains("..")
+        && clean
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '));
+    ok.then(|| clean.to_string())
+}
+
+/// 列出全部预存方案（按名字排序；目录不存在就是空列表，不是错误）。
+pub fn list_schemes() -> Vec<Scheme> {
+    let Some(dir) = scheme_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Scheme> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                return None;
+            }
+            let name = path.file_stem()?.to_string_lossy().to_string();
+            let keys = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<KeyMap>(&raw).ok())
+                .map(|map| map.len());
+            Some(Scheme {
+                path: path.display().to_string(),
+                name,
+                keys,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// 删掉一个预存方案。
+pub fn delete_scheme(name: &str) -> Result<(), String> {
+    let path = scheme_file(name).ok_or("方案名不合法")?;
+    std::fs::remove_file(&path).map_err(|e| format!("删除失败：{e}"))
+}
+
 /// 判出的手势。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gesture {
@@ -250,13 +402,15 @@ impl GestureTracker {
         for (button, state) in self.keys.iter_mut() {
             match state {
                 State::Down { t0, long_fired } => {
-                    if !*long_fired && now.duration_since(*t0) >= LONG_HOLD {
+                    let hold = Duration::from_millis(LONG_MS.load(Ordering::Relaxed));
+                    if !*long_fired && now.duration_since(*t0) >= hold {
                         *long_fired = true;
                         fired.push((*button, Gesture::Long));
                     }
                 }
                 State::AwaitSecond { released_at } => {
-                    if now.duration_since(*released_at) >= DOUBLE_WINDOW {
+                    let window = Duration::from_millis(DOUBLE_MS.load(Ordering::Relaxed));
+                    if now.duration_since(*released_at) >= window {
                         fired.push((*button, Gesture::Click));
                     }
                 }
@@ -285,6 +439,30 @@ pub fn lookup(map: &KeyMap, button: RemoteButton, gesture: Gesture) -> Option<&A
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn timing_clamps_to_the_allowed_range() {
+        assert_eq!(
+            clamp_timing(Timing {
+                double_ms: 1,
+                long_ms: 99_999,
+            }),
+            Timing {
+                double_ms: DOUBLE_MIN,
+                long_ms: LONG_MAX,
+            }
+        );
+        assert_eq!(clamp_timing(Timing::default()), Timing::default());
+    }
+
+    #[test]
+    fn scheme_names_that_would_escape_the_dir_are_rejected() {
+        assert_eq!(scheme_slug(" 我的方案 ").as_deref(), Some("我的方案"));
+        assert_eq!(scheme_slug("../evil").as_deref(), None);
+        assert_eq!(scheme_slug("a/b").as_deref(), None);
+        assert_eq!(scheme_slug(".hidden").as_deref(), None);
+        assert_eq!(scheme_slug("   ").as_deref(), None);
+    }
 
     fn esc() -> Action {
         Action::Shortcut { key: 53, mods: 0 }

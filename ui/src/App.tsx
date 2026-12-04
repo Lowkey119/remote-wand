@@ -1,110 +1,174 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import {
+  Archive,
+  Clock,
+  Keyboard,
+  Monitor,
+  Moon,
+  MousePointer2,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Sun,
+  Trash2,
+} from "lucide-react";
+import { KeyMapPanel, type KeyInfo, type Sel } from "./KeyMapPanel";
+import { boundCount, parseMap, serializeMap, setSlot } from "./action";
 
 type Status = {
   state: "scanning" | "connected" | "blocked";
   profile: string | null;
   display: string | null;
   mode: string;
+  pointer: string;
   detail: string | null;
 };
-
-type KeyEdge = {
-  edge: "press" | "release";
-  usage: string;
-  button: string | null;
-  profile: string;
-  at: number;
-};
-
+type KeyEdge = { edge: "press" | "release"; usage: string; button: string | null; profile: string; at: number };
 type Perm = { id: string; label: string; granted: boolean; impact: string };
 type MappingFile = { raw: string; path: string; exists: boolean };
 type FrontTable = { front: string | null; bundle: string | null; table: string };
+type Timing = { doubleMs: number; longMs: number };
+type Scheme = { name: string; path: string; keys: number | null };
+type Notice = { kind: "ok" | "bad"; text: string } | null;
 
 const STATUS_TEXT: Record<Status["state"], string> = {
   scanning: "正在查找遥控器",
   connected: "已接管",
   blocked: "设备打不开",
 };
-
-const MAX_KEYS = 60;
+const MAX_KEYS = 80;
+const THEME_KEY = "remote-wand.theme";
+type ThemePref = "system" | "light" | "dark";
+const THEMES: { id: ThemePref; label: string; icon: typeof Sun }[] = [
+  { id: "system", label: "跟随系统", icon: Monitor },
+  { id: "light", label: "浅色", icon: Sun },
+  { id: "dark", label: "深色", icon: Moon },
+];
+const TABS = [
+  { id: "map", label: "按键映射", icon: Keyboard },
+  { id: "schemes", label: "预存方案", icon: Archive },
+  { id: "timing", label: "键时序", icon: Clock },
+  { id: "device", label: "设备与授权", icon: ShieldCheck },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
 
 export default function App() {
+  const [theme, setTheme] = useState<ThemePref>(
+    () => (localStorage.getItem(THEME_KEY) as ThemePref) || "system",
+  );
+  const [tab, setTab] = useState<Tab>("map");
   const [status, setStatus] = useState<Status | null>(null);
   const [perms, setPerms] = useState<Perm[]>([]);
-  const [keys, setKeys] = useState<KeyEdge[]>([]);
+  const [keyInfos, setKeyInfos] = useState<KeyInfo[]>([]);
+  const [edges, setEdges] = useState<KeyEdge[]>([]);
+  const [flash, setFlash] = useState<Record<string, number>>({});
   const [mapping, setMapping] = useState<MappingFile | null>(null);
   const [front, setFront] = useState<FrontTable | null>(null);
-  const [draft, setDraft] = useState("");
-  const [notice, setNotice] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
-  const [saving, setSaving] = useState(false);
-  // 正在编辑哪张表：null = 默认表，否则是那张前台专属表的 bundle id
+  const [raw, setRaw] = useState("");
   const [table, setTable] = useState<string | null>(null);
+  const [view, setView] = useState<"form" | "json">("form");
+  const [sel, setSel] = useState<Sel>(null);
+  const [timing, setTiming] = useState<Timing | null>(null);
+  const [schemes, setSchemes] = useState<Scheme[]>([]);
+  const [schemeName, setSchemeName] = useState("");
+  const [notice, setNotice] = useState<Notice>(null);
+  const [saving, setSaving] = useState(false);
+  const flashTimer = useRef<number | undefined>(undefined);
+
+  const parsed = useMemo(() => parseMap(raw), [raw]);
+  const dirty = mapping !== null && raw !== mapping.raw;
+
+  /* ── 主题：偏好存本地，系统档跟着系统走 ───────────────────────── */
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const paint = () => {
+      const dark = theme === "dark" || (theme === "system" && media.matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    };
+    paint();
+    localStorage.setItem(THEME_KEY, theme);
+    media.addEventListener("change", paint);
+    return () => media.removeEventListener("change", paint);
+  }, [theme]);
+
+  /* ── 提示条：三秒自己走，不留在屏幕上积灰 ─────────────────────── */
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
 
   const loadTable = useCallback((bundle: string | null) => {
     invoke<MappingFile>("remote_mapping", { bundle })
       .then((m) => {
         setMapping(m);
-        setDraft(m.raw);
-        setNotice(null);
+        setRaw(m.raw);
+        setSel(null);
       })
       .catch((e) => setNotice({ kind: "bad", text: `读取映射表失败：${e}` }));
-  }, []);
-
-  useEffect(() => {
-    invoke<Status>("remote_status").then(setStatus).catch((e) => setNotice({ kind: "bad", text: `读取状态失败：${e}` }));
-    invoke<Perm[]>("remote_perms").then(setPerms).catch(() => setPerms([]));
-    loadTable(null);
-    invoke<FrontTable>("remote_front").then(setFront).catch(() => {});
-  }, [loadTable]);
-
-  useEffect(() => {
-    const stop = [
-      listen<Status>("remote://status", (e) => setStatus(e.payload)),
-      listen<KeyEdge>("remote://key", (e) =>
-        setKeys((prev) => [e.payload, ...prev].slice(0, MAX_KEYS)),
-      ),
-      listen<FrontTable>("remote://front", (e) => setFront(e.payload)),
-    ];
-    return () => {
-      stop.forEach((p) => void p.then((f) => f()));
-    };
   }, []);
 
   const reloadPerms = useCallback(() => {
     invoke<Perm[]>("remote_perms").then(setPerms).catch(() => setPerms([]));
   }, []);
+  const reloadSchemes = useCallback(() => {
+    invoke<Scheme[]>("remote_schemes").then(setSchemes).catch(() => setSchemes([]));
+  }, []);
 
-  const saveMapping = useCallback(async () => {
-    try {
-      JSON.parse(draft);
-    } catch (e) {
-      setNotice({ kind: "bad", text: `JSON 语法不对：${e}` });
+  useEffect(() => {
+    invoke<Status>("remote_status").then(setStatus).catch(() => {});
+    invoke<KeyInfo[]>("remote_keys").then(setKeyInfos).catch(() => {});
+    invoke<Timing>("remote_timing").then(setTiming).catch(() => {});
+    invoke<FrontTable>("remote_front").then(setFront).catch(() => {});
+    loadTable(null);
+    reloadPerms();
+    reloadSchemes();
+  }, [loadTable, reloadPerms, reloadSchemes]);
+
+  useEffect(() => {
+    const stop = [
+      listen<Status>("remote://status", (e) => setStatus(e.payload)),
+      listen<FrontTable>("remote://front", (e) => setFront(e.payload)),
+      listen<KeyEdge>("remote://key", (e) => {
+        setEdges((prev) => [e.payload, ...prev].slice(0, MAX_KEYS));
+        if (e.payload.edge === "press" && e.payload.button) {
+          const id = e.payload.button;
+          setFlash((prev) => ({ ...prev, [id]: Date.now() }));
+          window.clearTimeout(flashTimer.current);
+          flashTimer.current = window.setTimeout(() => setFlash({}), 300);
+        }
+      }),
+    ];
+    return () => stop.forEach((p) => void p.then((f) => f()));
+  }, []);
+
+  /* ── 映射表：表单与 JSON 两个视图共用同一份草稿 ────────────────── */
+  const commit = useCallback((next: ReturnType<typeof parseMap>["map"]) => setRaw(serializeMap(next)), []);
+
+  const save = useCallback(async () => {
+    if (parsed.error) {
+      setNotice({ kind: "bad", text: parsed.error });
       return;
     }
     setSaving(true);
     try {
-      const n = await invoke<number>("remote_mapping_save", { raw: draft, bundle: table });
+      const n = await invoke<number>("remote_mapping_save", { raw, bundle: table });
+      setMapping({ ...mapping!, raw });
       setNotice({ kind: "ok", text: `已保存并生效，共 ${n} 个键` });
-      // 生效表可能因为这次落盘换了，重新读一次（换表事件只在真的变了才推）
       invoke<FrontTable>("remote_front").then(setFront).catch(() => {});
     } catch (e) {
       setNotice({ kind: "bad", text: `保存失败：${e}` });
     } finally {
       setSaving(false);
     }
-  }, [draft, table]);
-
-  const dirty = mapping !== null && draft !== mapping.raw;
-  // 正在编辑的专属表以 `table` 为准：前台一换就跟着改标签的话，编辑器里那张表就没名字了
-  const appBundle = table ?? front?.bundle ?? null;
-  const appLabel = table && table !== front?.bundle ? table : (front?.front ?? front?.bundle ?? "");
+  }, [parsed.error, raw, table, mapping]);
 
   const switchTable = useCallback(
     (bundle: string | null) => {
       if (bundle === table) return;
-      // 切表会重读文件，未保存的改动就这么没了——拦住，让用户自己先落盘
+      // 切表会重读文件，未保存的改动就这么没了——拦住，让用户自己先落盘。
       if (dirty) {
         setNotice({ kind: "bad", text: "当前这张表有未保存的改动，先保存或重新读取再切表" });
         return;
@@ -115,143 +179,324 @@ export default function App() {
     [table, dirty, loadTable],
   );
 
+  const appBundle = table ?? front?.bundle ?? null;
+  const appLabel = table && table !== front?.bundle ? table : (front?.front ?? front?.bundle ?? "");
+
+  /* ── 预存方案 ───────────────────────────────────────────────── */
+  const saveScheme = useCallback(async () => {
+    const name = schemeName.trim();
+    if (!name) return setNotice({ kind: "bad", text: "先给方案起个名字" });
+    try {
+      await invoke("remote_scheme_save", { name, raw });
+      setSchemeName("");
+      reloadSchemes();
+      setNotice({ kind: "ok", text: `方案「${name}」已存好` });
+    } catch (e) {
+      setNotice({ kind: "bad", text: `存方案失败：${e}` });
+    }
+  }, [schemeName, raw, reloadSchemes]);
+
+  const applyScheme = useCallback(
+    async (name: string) => {
+      try {
+        const file = await invoke<MappingFile>("remote_scheme_load", { name });
+        const n = await invoke<number>("remote_mapping_save", { raw: file.raw, bundle: table });
+        loadTable(table);
+        setNotice({ kind: "ok", text: `方案「${name}」已应用到${table ? "专属表" : "默认表"}，共 ${n} 个键` });
+      } catch (e) {
+        setNotice({ kind: "bad", text: `应用方案失败：${e}` });
+      }
+    },
+    [table, loadTable],
+  );
+
+  const saveTiming = useCallback(
+    async (t: Timing) => {
+      try {
+        setTiming(await invoke<Timing>("remote_timing_set", { doubleMs: t.doubleMs, longMs: t.longMs }));
+        setNotice({ kind: "ok", text: "判定窗已生效" });
+      } catch (e) {
+        setNotice({ kind: "bad", text: `保存失败：${e}` });
+      }
+    },
+    [],
+  );
+
+  const labelOf = useCallback(
+    (id: string | null) => (id ? (keyInfos.find((k) => k.id === id)?.label ?? id) : "未知键"),
+    [keyInfos],
+  );
+
   return (
     <div className="min-h-full">
       <header className="sticky top-0 z-10 border-b border-line bg-canvas/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1080px] items-center justify-between gap-6 px-6 py-3">
+        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-6 gap-y-2 px-6 py-3">
           <h1 className="text-[15px] font-semibold tracking-tight">remote-wand</h1>
-          <DeviceStatus status={status} />
+          <nav className="flex flex-wrap gap-1" aria-label="页面">
+            {TABS.map((t) => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id)}
+                  aria-current={tab === t.id}
+                  className={`flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] transition-colors ${
+                    tab === t.id ? "bg-ink text-canvas" : "text-muted hover:bg-raised"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden />
+                  {t.label}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="ml-auto flex items-center gap-4">
+            <div className="flex gap-0.5" role="group" aria-label="主题">
+              {THEMES.map((t) => {
+                const Icon = t.icon;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => setTheme(t.id)}
+                    aria-pressed={theme === t.id}
+                    title={t.label}
+                    className={`rounded-[6px] border p-1.5 transition-colors ${
+                      theme === t.id ? "border-accent bg-surface text-accent" : "border-line text-muted hover:bg-raised"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                );
+              })}
+            </div>
+            <DeviceStatus status={status} />
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-[1080px] grid-cols-1 gap-x-10 px-6 pb-16 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="min-w-0">
-          <Section
-            title="实时按键"
-            action={
-              keys.length > 0 && (
-                <Button onClick={() => setKeys([])}>清空</Button>
-              )
-            }
-          >
-            <KeyLog keys={keys} />
-          </Section>
-
+      <main className="mx-auto max-w-[1180px] px-6 pb-16">
+        {tab === "map" && (
           <Section
             title="映射表"
+            sub={
+              parsed.error
+                ? parsed.error
+                : `已绑 ${boundCount(parsed.map)} 个槽 · 默认表打底，专属表按键整体覆盖`
+            }
             action={
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {appBundle && (
+                  <div className="flex gap-1" role="group" aria-label="编辑哪张映射表">
+                    <Seg active={table === null} onClick={() => switchTable(null)}>
+                      默认表
+                    </Seg>
+                    <Seg active={table === appBundle} onClick={() => switchTable(appBundle)}>
+                      {appLabel} 专属表
+                    </Seg>
+                  </div>
+                )}
+                <div className="flex gap-1" role="group" aria-label="视图">
+                  <Seg active={view === "form"} onClick={() => setView("form")}>
+                    表单
+                  </Seg>
+                  <Seg active={view === "json"} onClick={() => setView("json")}>
+                    JSON
+                  </Seg>
+                </div>
                 {dirty && <span className="text-[12px] text-warn">未保存</span>}
-                <Button onClick={() => loadTable(table)}>重新读取</Button>
-                <Button primary disabled={saving || !dirty} onClick={saveMapping}>
+                <Button onClick={() => loadTable(table)}>
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                  重新读取
+                </Button>
+                <Button primary disabled={saving || !dirty} onClick={save}>
+                  <Save className="h-3.5 w-3.5" aria-hidden />
                   {saving ? "保存中" : "保存"}
                 </Button>
               </div>
             }
           >
-            <div className="mb-2 space-y-1 text-[12px] text-muted">
-              <p>
-                每个键三个槽：<Chip>click</Chip>
-                <Sep />
-                <Chip>double</Chip>
-                <Sep />
-                <Chip>long</Chip>
-              </p>
-              <p>
-                动作类型：<Chip>shortcut</Chip>
-                <Sep />
-                <Chip>text</Chip>
-                <Sep />
-                <Chip>openApp</Chip>
-                <Sep />
-                <Chip>runCommand</Chip>
-                <Sep />
-                <Chip>focusInput</Chip>
-                <Sep />
-                <Chip>herdr</Chip>
-                <Sep />
-                <Chip>t3</Chip>
-                <Sep />
-                <Chip>orca</Chip>
-                <Sep />
-                <Chip>pointerMode</Chip>
-              </p>
-              <p>
-                按应用换表：<Chip>tables/&lt;bundle-id&gt;.json</Chip>
-                <Sep />
-                按键覆盖默认表
-              </p>
+            {view === "form" ? (
+              parsed.error ? (
+                <p className="rounded-[6px] border border-bad/40 bg-surface px-3 py-2 text-[12px] text-bad">
+                  当前草稿解析不了，先切到 JSON 视图修好，或点「重新读取」放弃改动。
+                </p>
+              ) : (
+                <KeyMapPanel
+                  keys={keyInfos}
+                  map={parsed.map}
+                  flash={flash}
+                  sel={sel}
+                  onSelect={setSel}
+                  onSlot={(key, slot, action) => commit(setSlot(parsed.map, key, slot, action))}
+                />
+              )
+            ) : (
+              <textarea
+                aria-label="映射表 JSON"
+                spellCheck={false}
+                value={raw}
+                onChange={(e) => setRaw(e.target.value)}
+                className="mono w-full resize-y rounded-[6px] border border-line bg-surface px-3 py-2 text-ink leading-relaxed focus:border-accent"
+                style={{ minHeight: 360, tabSize: 2 }}
+              />
+            )}
+            <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-[12px] text-faint">
+              {mapping && (
+                <span title={mapping.path}>
+                  {mapping.exists ? "已存在" : "尚未创建"} · {mapping.path}
+                </span>
+              )}
+              {front && (
+                <span title={front.table}>
+                  生效中 · 前台 {front.front ?? "读不到"} · {front.table.split("/").pop()}
+                </span>
+              )}
             </div>
-            {appBundle && (
-              <div className="mb-2 flex flex-wrap items-center gap-1" role="group" aria-label="编辑哪张映射表">
-                <Seg active={table === null} onClick={() => switchTable(null)}>
-                  默认表
-                </Seg>
-                <Seg active={table === appBundle} onClick={() => switchTable(appBundle)}>
-                  {appLabel} 专属表
-                </Seg>
+          </Section>
+        )}
+
+        {tab === "schemes" && (
+          <Section title="预存方案" sub="整表快照：换场景一键覆盖当前这张表">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                className="w-56 rounded-[6px] border border-line bg-canvas px-2 py-1 text-ink focus:border-accent"
+                placeholder="方案名（如 herdr 深灶）"
+                value={schemeName}
+                onChange={(e) => setSchemeName(e.target.value)}
+              />
+              <Button primary onClick={saveScheme}>
+                <Archive className="h-3.5 w-3.5" aria-hidden />
+                把当前表存为方案
+              </Button>
+              <span className="text-[12px] text-faint">
+                当前编辑：{table ? `${appLabel} 专属表` : "默认表"}
+              </span>
+            </div>
+            {schemes.length === 0 ? (
+              <p className="mt-4 text-[12px] text-muted">还没有方案。把表配好一个场景后存一份，之后随时一键换回来。</p>
+            ) : (
+              <ul className="mt-4 divide-y divide-line rounded-[6px] border border-line">
+                {schemes.map((s) => (
+                  <li key={s.path} className="flex flex-wrap items-center gap-3 px-3 py-2 text-[12px]">
+                    <span className="font-medium">{s.name}</span>
+                    <span className="text-faint">{s.keys === null ? "读坏了" : `${s.keys} 个键`}</span>
+                    <span className="mono min-w-0 flex-1 truncate text-faint" title={s.path}>
+                      {s.path}
+                    </span>
+                    <Button onClick={() => applyScheme(s.name)}>应用到当前表</Button>
+                    <button
+                      onClick={() =>
+                        void invoke("remote_scheme_delete", { name: s.name })
+                          .then(reloadSchemes)
+                          .catch((e) => setNotice({ kind: "bad", text: `删除失败：${e}` }))
+                      }
+                      title={`删除 ${s.name}`}
+                      className="rounded-[6px] border border-line p-1.5 text-muted hover:bg-raised hover:text-bad"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        )}
+
+        {tab === "timing" && (
+          <Section title="键时序" sub="手势判定窗是身体差异：手快的人按出双击，手慢的人按成长按">
+            <div className="grid gap-6 md:grid-cols-2">
+              <div className="space-y-4">
+                {timing && (
+                  <>
+                    <Slider
+                      label="双击窗"
+                      hint="松开后再等这么久，没有第二次按下就结算成单击"
+                      min={120}
+                      max={800}
+                      value={timing.doubleMs}
+                      onChange={(doubleMs) => setTiming({ ...timing, doubleMs })}
+                    />
+                    <Slider
+                      label="长按阈值"
+                      hint="按住到点即判长按，不等松开"
+                      min={300}
+                      max={1500}
+                      value={timing.longMs}
+                      onChange={(longMs) => setTiming({ ...timing, longMs })}
+                    />
+                    <Button primary onClick={() => timing && saveTiming(timing)}>
+                      <Save className="h-3.5 w-3.5" aria-hidden />
+                      保存判定窗
+                    </Button>
+                  </>
+                )}
               </div>
-            )}
-            <textarea
-              aria-label="映射表 JSON"
-              spellCheck={false}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              className="mono w-full resize-y rounded-[6px] border border-line bg-surface px-3 py-2 text-ink leading-relaxed focus:border-accent"
-              style={{ minHeight: 240, tabSize: 2 }}
-            />
-            {mapping && (
-              <p className="mt-2 truncate text-[12px] text-faint" title={mapping.path}>
-                {mapping.exists ? "已存在" : "尚未创建"} · {mapping.path}
-              </p>
-            )}
-            {front && (
-              <p className="mt-1 truncate text-[12px] text-faint" title={front.table}>
-                生效中 · 前台 {front.front ?? "读不到"} ·{" "}
-                {front.table.split("/").pop()}
-              </p>
-            )}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-[12px] font-semibold">实时按键</h3>
+                  {edges.length > 0 && <Button onClick={() => setEdges([])}>清空</Button>}
+                </div>
+                <KeyLog edges={edges} labelOf={labelOf} />
+              </div>
+            </div>
           </Section>
-        </div>
+        )}
 
-        <aside className="min-w-0">
-          <Section title="授权" action={<Button onClick={reloadPerms}>重新检测</Button>}>
-            <ul className="space-y-3">
-              {perms.map((p) => (
-                <li key={p.id}>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-medium">{p.label}</span>
-                    {p.granted ? (
-                      <span className="text-[12px] text-ok">已授予</span>
-                    ) : (
-                      <button
-                        className="rounded-[6px] border border-line px-2 py-0.5 text-[12px] text-ink hover:bg-raised"
-                        onClick={() => void invoke("remote_perm_open", { id: p.id }).catch(() => {})}
-                      >
-                        打开设置
-                      </button>
-                    )}
-                  </div>
-                  {!p.granted && <p className="mt-1 text-[12px] text-muted">{p.impact}</p>}
-                </li>
-              ))}
-              {perms.length === 0 && <li className="text-[12px] text-muted">读不到授权状态。</li>}
-            </ul>
-          </Section>
+        {tab === "device" && (
+          <div className="grid gap-x-10 md:grid-cols-2">
+            <Section title="授权" action={<Button onClick={reloadPerms}>重新检测</Button>}>
+              <ul className="space-y-3">
+                {perms.map((p) => (
+                  <li key={p.id}>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-medium">{p.label}</span>
+                      {p.granted ? (
+                        <span className="text-[12px] text-ok">已授予</span>
+                      ) : (
+                        <button
+                          className="rounded-[6px] border border-line px-2 py-0.5 text-[12px] text-ink hover:bg-raised"
+                          onClick={() => void invoke("remote_perm_open", { id: p.id }).catch(() => {})}
+                        >
+                          打开设置
+                        </button>
+                      )}
+                    </div>
+                    {!p.granted && <p className="mt-1 text-[12px] text-muted">{p.impact}</p>}
+                  </li>
+                ))}
+                {perms.length === 0 && <li className="text-[12px] text-muted">读不到授权状态。</li>}
+              </ul>
+            </Section>
 
-          <Section title="设备">
-            <dl className="space-y-2 text-[12px]">
-              <Row k="型号" v={status?.display ?? "—"} />
-              <Row k="档案" v={status?.profile ?? "—"} />
-              <Row k="占用方式" v={status?.mode === "shared" ? "共享（系统照常收事件）" : "未打开"} />
-            </dl>
-            {status?.detail && (
-              <p className="mt-3 rounded-[6px] bg-surface px-3 py-2 text-[12px] text-muted">
-                {status.detail}
-              </p>
-            )}
-          </Section>
-        </aside>
+            <Section title="设备">
+              <dl className="space-y-2 text-[12px]">
+                <Row k="型号" v={status?.display ?? "—"} />
+                <Row k="档案" v={status?.profile ?? "—"} />
+                <Row k="占用方式" v={status?.mode === "shared" ? "共享（系统照常收事件）" : "未打开"} />
+                <Row k="接管键数" v={`${boundCount(parsed.map)} 个槽`} />
+              </dl>
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-[6px] border border-line bg-surface px-3 py-2">
+                <span className="flex items-center gap-2 text-[12px]">
+                  <MousePointer2 className="h-3.5 w-3.5 text-muted" aria-hidden />
+                  方向键当前
+                  <b>{status?.pointer === "mouse" ? "鼠标模式" : "导航模式"}</b>
+                </span>
+                <Button
+                  onClick={() =>
+                    void invoke<string>("remote_pointer_mode", { to: "toggle" })
+                      .then((p) => setStatus((s) => (s ? { ...s, pointer: p } : s)))
+                      .catch((e) => setNotice({ kind: "bad", text: `切换失败：${e}` }))
+                  }
+                >
+                  切成{status?.pointer === "mouse" ? "导航" : "鼠标"}
+                </Button>
+              </div>
+              {status?.detail && (
+                <p className="mt-3 rounded-[6px] bg-surface px-3 py-2 text-[12px] text-muted">{status.detail}</p>
+              )}
+            </Section>
+          </div>
+        )}
       </main>
 
       {notice && (
@@ -282,43 +527,80 @@ function DeviceStatus({ status }: { status: Status | null }) {
   );
 }
 
-function KeyLog({ keys }: { keys: KeyEdge[] }) {
-  if (keys.length === 0) {
-    return (
-      <p className="text-[12px] text-muted">
-        还没收到按键。按一下遥控器，按键会立刻出现在这里。
-      </p>
-    );
+function KeyLog({ edges, labelOf }: { edges: KeyEdge[]; labelOf: (id: string | null) => string }) {
+  if (edges.length === 0) {
+    return <p className="text-[12px] text-muted">还没收到按键。按一下遥控器，边沿会立刻出现在这里。</p>;
   }
   return (
-    <ul className="tnum max-h-64 divide-y divide-line overflow-y-auto rounded-[6px] border border-line">
-      {keys.map((k, i) => (
+    <ul className="tnum max-h-[320px] divide-y divide-line overflow-y-auto rounded-[6px] border border-line">
+      {edges.map((k, i) => (
         <li key={`${k.at}-${i}`} className="flex items-baseline gap-3 px-3 py-1.5 text-[12px]">
           <span className="text-faint">{new Date(k.at).toLocaleTimeString("zh-CN", { hour12: false })}</span>
-          <span className="w-14 shrink-0 font-medium">{k.button ?? "未知键"}</span>
-          <span className={k.edge === "press" ? "text-ok" : "text-faint"}>
-            {k.edge === "press" ? "按下" : "释放"}
+          <span className="w-14 shrink-0 font-medium">{labelOf(k.button)}</span>
+          <span className={k.edge === "press" ? "text-ok" : "text-faint"}>{k.edge === "press" ? "按下" : "释放"}</span>
+          <span className="ml-auto text-faint">
+            {i + 1 < edges.length ? `${k.at - edges[i + 1].at} ms` : "—"}
           </span>
-          <span className="mono ml-auto text-faint">{k.usage}</span>
+          <span className="mono w-14 text-right text-faint">{k.usage}</span>
         </li>
       ))}
     </ul>
   );
 }
 
+function Slider({
+  label,
+  hint,
+  min,
+  max,
+  value,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  min: number;
+  max: number;
+  value: number;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <label className="block text-[12px]">
+      <span className="flex items-baseline justify-between">
+        <b>{label}</b>
+        <span className="tnum text-muted">{value} ms</span>
+      </span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={10}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="mt-1 w-full accent-[var(--c-accent)]"
+      />
+      <span className="text-faint">{hint}</span>
+    </label>
+  );
+}
+
 function Section({
   title,
+  sub,
   action,
   children,
 }: {
   title: string;
+  sub?: string;
   action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section className="border-t border-line py-5">
-      <div className="mb-3 flex items-center justify-between gap-4">
-        <h2 className="text-[13px] font-semibold">{title}</h2>
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="text-[13px] font-semibold">{title}</h2>
+          {sub && <p className="mt-0.5 text-[12px] text-muted">{sub}</p>}
+        </div>
         {action}
       </div>
       {children}
@@ -326,38 +608,18 @@ function Section({
   );
 }
 
-function Seg({
-  children,
-  active,
-  onClick,
-}: {
-  children: React.ReactNode;
-  active: boolean;
-  onClick: () => void;
-}) {
+function Seg({ children, active, onClick }: { children: React.ReactNode; active: boolean; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
       aria-pressed={active}
       className={`rounded-[6px] border px-2 py-0.5 text-[12px] transition-colors ${
-        active
-          ? "border-transparent bg-ink text-canvas"
-          : "border-line bg-canvas text-muted hover:bg-raised"
+        active ? "border-transparent bg-ink text-canvas" : "border-line bg-canvas text-muted hover:bg-raised"
       }`}
     >
       {children}
     </button>
   );
-}
-
-function Chip({ children }: { children: React.ReactNode }) {
-  return (
-    <code className="mono rounded-[4px] bg-surface px-1 py-0.5 text-ink">{children}</code>
-  );
-}
-
-function Sep() {
-  return <span className="px-1 text-faint">/</span>;
 }
 
 function Row({ k, v }: { k: string; v: string }) {
@@ -384,7 +646,7 @@ function Button({
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`rounded-[6px] border px-3 py-1 text-[12px] transition-colors disabled:cursor-not-allowed ${
+      className={`flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[12px] transition-colors disabled:cursor-not-allowed ${
         primary
           ? "border-transparent bg-ink text-canvas hover:opacity-90 disabled:border-line disabled:bg-canvas disabled:text-faint"
           : "border-line bg-canvas text-ink hover:bg-raised disabled:text-faint"

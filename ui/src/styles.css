@@ -1,7 +1,8 @@
 @import "tailwindcss";
 
 /* 一套语义色，明暗各一份：这是常驻工具窗，用户多半在暗光下对着终端用，
-   但窗口必须跟着系统走，不能替用户决定亮暗。 */
+   但亮暗由页面顶上的开关说了算（跟随系统 / 浅色 / 深色），
+   `data-theme` 由 main.tsx 之前先写好，所以这里只认属性、不再看系统偏好。 */
 @theme inline {
   --color-canvas: var(--c-canvas);
   --color-surface: var(--c-surface);
@@ -31,21 +32,19 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --c-canvas: #101012;
-    --c-surface: #171719;
-    --c-raised: #202024;
-    --c-line: #2c2c32;
-    --c-ink: #ececef;
-    --c-muted: #a2a2ac;
-    --c-faint: #8a8a93;
-    --c-ok: #4cc07a;
-    --c-warn: #e0a44f;
-    --c-bad: #f2776d;
-    --c-accent: #7aa2ff;
-    color-scheme: dark;
-  }
+:root[data-theme="dark"] {
+  --c-canvas: #101012;
+  --c-surface: #171719;
+  --c-raised: #202024;
+  --c-line: #2c2c32;
+  --c-ink: #ececef;
+  --c-muted: #a2a2ac;
+  --c-faint: #8a8a93;
+  --c-ok: #4cc07a;
+  --c-warn: #e0a44f;
+  --c-bad: #f2776d;
+  --c-accent: #7aa2ff;
+  color-scheme: dark;
 }
 
 html,

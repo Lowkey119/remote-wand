@@ -20,6 +20,15 @@ pub fn is_mouse() -> bool {
     MOUSE.load(Ordering::Relaxed)
 }
 
+/// 稳定 id（页面直读，`nav` 导航模式 / `mouse` 鼠标模式）。
+pub fn id() -> &'static str {
+    if is_mouse() {
+        "mouse"
+    } else {
+        "nav"
+    }
+}
+
 pub fn label() -> &'static str {
     if is_mouse() {
         "鼠标模式"
