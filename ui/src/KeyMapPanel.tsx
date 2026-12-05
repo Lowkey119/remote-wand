@@ -49,16 +49,24 @@ type Wire = { id: string; d: string; arrow: string; mapped: boolean };
 export function KeyMapPanel({
   keys,
   map,
-  flash,
+  live,
+  held,
+  after,
   sel,
+  hover,
   onSelect,
+  onHover,
   onSlot,
 }: {
   keys: KeyInfo[];
   map: KeyMap;
-  flash: Record<string, number>;
+  live: string | null;
+  held: string | null;
+  after: string | null;
   sel: Sel;
+  hover: string | null;
   onSelect: (s: Sel) => void;
+  onHover: (id: string | null) => void;
   onSlot: (key: string, slot: Slot, action: Action | null) => void;
 }) {
   const band = useRef<HTMLDivElement>(null);
@@ -69,7 +77,6 @@ export function KeyMapPanel({
   const wireSig = useRef("");
   const [wires, setWires] = useState<Wire[]>([]);
   const [imgTick, setImgTick] = useState(0);
-  const [hover, setHover] = useState<string | null>(null);
   // 选了槽就把编辑器带进视野：键卡在页面上半屏，编辑器在下方，不滚就看不见改动。
   useEffect(() => {
     if (sel) band.current?.scrollIntoView({ block: "nearest" });
@@ -136,7 +143,7 @@ export function KeyMapPanel({
     };
   }, [draw, imgTick]);
 
-  const lit = (id: string) => Date.now() - (flash[id] ?? 0) < 260;
+  const lit = (id: string) => held === id || after === id || live === id;
   const col = (side: "l" | "r") => keys.filter((k) => sideOf(k.id) === side);
   const selAction = sel ? (map[sel.key]?.[sel.slot] ?? null) : null;
   const selLabel = sel
@@ -176,7 +183,7 @@ export function KeyMapPanel({
               lit={lit(k.id)}
               sel={sel}
               onSelect={onSelect}
-              onHover={setHover}
+              onHover={onHover}
               regCard={(el) => {
                 if (el) cardRefs.current.set(k.id, el);
                 else cardRefs.current.delete(k.id);
@@ -188,9 +195,13 @@ export function KeyMapPanel({
         <div className="relative z-10">
           <RemoteImage
             keys={keys}
-            flash={flash}
+            sel={sel?.key ?? null}
+            hover={hover}
+            live={live}
+            held={held}
+            after={after}
             onSelect={(id) => onSelect({ key: id, slot: "click" })}
-            onHover={setHover}
+            onHover={onHover}
             regHot={(id, el) => {
               if (el) hotRefs.current.set(id, el);
               else hotRefs.current.delete(id);
@@ -208,7 +219,7 @@ export function KeyMapPanel({
               lit={lit(k.id)}
               sel={sel}
               onSelect={onSelect}
-              onHover={setHover}
+              onHover={onHover}
               regCard={(el) => {
                 if (el) cardRefs.current.set(k.id, el);
                 else cardRefs.current.delete(k.id);

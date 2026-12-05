@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { KeyMapPanel, type KeyInfo, type Sel } from "./KeyMapPanel";
+import { useKeyFlash } from "./useKeyFlash";
 import { boundCount, parseMap, serializeMap, setSlot } from "./action";
 
 type Status = {
@@ -63,7 +64,7 @@ export default function App() {
   const [perms, setPerms] = useState<Perm[]>([]);
   const [keyInfos, setKeyInfos] = useState<KeyInfo[]>([]);
   const [edges, setEdges] = useState<KeyEdge[]>([]);
-  const [flash, setFlash] = useState<Record<string, number>>({});
+  const [hover, setHover] = useState<string | null>(null);
   const [mapping, setMapping] = useState<MappingFile | null>(null);
   const [front, setFront] = useState<FrontTable | null>(null);
   const [raw, setRaw] = useState("");
@@ -75,7 +76,9 @@ export default function App() {
   const [schemeName, setSchemeName] = useState("");
   const [notice, setNotice] = useState<Notice>(null);
   const [saving, setSaving] = useState(false);
-  const flashTimer = useRef<number | undefined>(undefined);
+  const { live, held, after } = useKeyFlash(
+    useCallback((id: string) => setSel({ key: id, slot: "click" }), []),
+  );
 
   const parsed = useMemo(() => parseMap(raw), [raw]);
   const dirty = mapping !== null && raw !== mapping.raw;
@@ -134,12 +137,6 @@ export default function App() {
       listen<FrontTable>("remote://front", (e) => setFront(e.payload)),
       listen<KeyEdge>("remote://key", (e) => {
         setEdges((prev) => [e.payload, ...prev].slice(0, MAX_KEYS));
-        if (e.payload.edge === "press" && e.payload.button) {
-          const id = e.payload.button;
-          setFlash((prev) => ({ ...prev, [id]: Date.now() }));
-          window.clearTimeout(flashTimer.current);
-          flashTimer.current = window.setTimeout(() => setFlash({}), 300);
-        }
       }),
     ];
     return () => stop.forEach((p) => void p.then((f) => f()));
@@ -325,9 +322,13 @@ export default function App() {
                 <KeyMapPanel
                   keys={keyInfos}
                   map={parsed.map}
-                  flash={flash}
+                  live={live}
+                  held={held}
+                  after={after}
                   sel={sel}
+                  hover={hover}
                   onSelect={setSel}
+                  onHover={setHover}
                   onSlot={(key, slot, action) => commit(setSlot(parsed.map, key, slot, action))}
                 />
               )

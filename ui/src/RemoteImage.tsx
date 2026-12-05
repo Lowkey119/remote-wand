@@ -24,16 +24,35 @@ const HOTS: Record<string, { l: number; t: number }> = {
   tv: { l: 55.78, t: 78.89 },
 };
 
+/** 五态高亮：held > after > live > hover/sel。色值走 S20 的 --key-hl。 */
+function hotClass(id: string, s: {
+  sel: string | null; hover: string | null; live: string | null; held: string | null; after: string | null;
+}) {
+  if (s.held === id) return "border-key-hl bg-key-hl/50 ring-4 ring-key-hl/40";
+  if (s.after === id) return "border-key-hl/70 bg-key-hl/25 ring-2 ring-key-hl/20";
+  if (s.live === id) return "border-key-hl bg-key-hl/45 ring-4 ring-key-hl/35";
+  if ((s.hover ?? s.sel) === id) return "border-key-hl bg-key-hl/30 ring-2 ring-key-hl/40";
+  return "border-transparent";
+}
+
 export function RemoteImage({
   keys,
-  flash,
+  sel,
+  hover,
+  live,
+  held,
+  after,
   onSelect,
   onHover,
   regHot,
   onMeasure,
 }: {
   keys: { id: string; label: string }[];
-  flash: Record<string, number>;
+  sel: string | null;
+  hover: string | null;
+  live: string | null;
+  held: string | null;
+  after: string | null;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
   regHot: (id: string, el: HTMLButtonElement | null) => void;
@@ -52,17 +71,45 @@ export function RemoteImage({
     if (el.complete && el.naturalWidth) ready();
     else el.addEventListener("load", ready, { once: true });
   }, []);
+  const state = { sel, hover, live, held, after };
 
   return (
     <div className="relative mx-auto w-[200px] shrink-0 select-none">
-      <img ref={imgRef} src={remoteImg} alt="小米蓝牙遥控器实物图" className="block w-full rounded-[8px]" />
+      {/* 选中键：整图去色，只在热点处留原色圆斑（内层同图反向定位，像素级重合）。 */}
+      <img
+        ref={imgRef}
+        src={remoteImg}
+        alt="小米蓝牙遥控器实物图"
+        className={`block w-full rounded-[8px] transition-[filter] duration-300 ${sel && HOTS[sel] ? "grayscale" : ""}`}
+      />
       {loaded && (
         <div className="absolute inset-0">
+          {sel && HOTS[sel] && (() => {
+            const h = HOTS[sel];
+            return (
+              <span
+                aria-hidden
+                className="absolute overflow-hidden rounded-full"
+                style={{ left: `${h.l}%`, top: `${h.t}%`, width: `${HOT_D}%`, aspectRatio: "1" }}
+              >
+                <img
+                  src={remoteImg}
+                  alt=""
+                  className="absolute block max-w-none"
+                  style={{
+                    width: `${10000 / HOT_D}%`,
+                    height: `${10000 / HOT_D}%`,
+                    left: `${(-h.l * 100) / HOT_D}%`,
+                    top: `${(-h.t * 100) / HOT_D}%`,
+                  }}
+                />
+              </span>
+            );
+          })()}
           {keys
             .filter((k) => HOTS[k.id])
             .map((k) => {
               const h = HOTS[k.id];
-              const live = Date.now() - (flash[k.id] ?? 0) < 260;
               return (
                 <button
                   key={k.id}
@@ -70,14 +117,11 @@ export function RemoteImage({
                   ref={(el) => regHot(k.id, el)}
                   title={k.label}
                   aria-label={k.label}
+                  aria-pressed={sel === k.id}
                   onClick={() => onSelect(k.id)}
                   onMouseEnter={() => onHover(k.id)}
                   onMouseLeave={() => onHover(null)}
-                  className={`absolute rounded-full border-2 transition-colors ${
-                    live
-                      ? "border-accent bg-accent/40 ring-4 ring-accent/30"
-                      : "border-transparent hover:border-accent/60"
-                  }`}
+                  className={`absolute rounded-full border-2 transition-colors duration-200 ${hotClass(k.id, state)}`}
                   style={{ left: `${h.l}%`, top: `${h.t}%`, width: `${HOT_D}%`, aspectRatio: "1" }}
                 />
               );

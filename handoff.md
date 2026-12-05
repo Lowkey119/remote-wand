@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-05
-- 当前版本：**v0.1.24**（S17 独占接管 + powermap、S20 深绿/暖白主题移植），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 当前版本：**v0.1.25**（S17 独占接管 + powermap、S20 深绿/暖白主题、S19 热点五态），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 - 2026-12-05 补记：**S17 已落地**——独占优先（先过输入监控权限门）/共享回退（powermap 动态禁绑键）+ 未绑键 kVK/系统键回注 + RepeatGate 连发 + 被占说破。本机 BLE 遥控器 seize 报 0xE00002C1 privilege violation，实际走共享主路；真机手感/连发/电源键仍待用户按一次确认。语音键在 S12 前无原生等价，独占下不动作并日志说破。
 
