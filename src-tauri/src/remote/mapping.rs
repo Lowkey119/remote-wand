@@ -435,6 +435,11 @@ pub fn lookup(map: &KeyMap, button: RemoteButton, gesture: Gesture) -> Option<&A
         .and_then(|s| s.slot(gesture))
 }
 
+/// 该键是否任一槽有绑定（独占模式据此分流：有绑定走手势驱动，无绑定按原生回注）。
+pub fn has_bindings(map: &KeyMap, button: RemoteButton) -> bool {
+    map.get(&button).is_some_and(|s| !s.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

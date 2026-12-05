@@ -472,7 +472,16 @@ export default function App() {
               <dl className="space-y-2 text-[12px]">
                 <Row k="型号" v={status?.display ?? "—"} />
                 <Row k="档案" v={status?.profile ?? "—"} />
-                <Row k="占用方式" v={status?.mode === "shared" ? "共享（系统照常收事件）" : "未打开"} />
+                <Row
+                  k="占用方式"
+                  v={
+                    status?.mode === "exclusive"
+                      ? "独占（未绑键由我们回注）"
+                      : status?.mode === "shared"
+                        ? "共享（未绑键系统照常收，绑了槽的键在 HID 层禁用）"
+                        : "未打开"
+                  }
+                />
                 <Row k="接管键数" v={`${boundCount(parsed.map)} 个槽`} />
               </dl>
               <div className="mt-4 flex items-center justify-between gap-3 rounded-[6px] border border-line bg-surface px-3 py-2">

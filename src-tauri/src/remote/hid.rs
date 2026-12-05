@@ -1,21 +1,30 @@
-//! HID 按键通道：扫描认领 → 打开 → 读线程 → 边沿事件（日志 + 前端事件）。
+//! HID 按键通道：扫描认领 → 打开（独占优先/共享回退）→ 读线程 → 边沿事件 → 映射执行。
 //!
 //! 为什么是 hidapi：macOS 后端就是 IOHIDManager，是安全 Rust 里唯一的入口
-//! （直调 IOHIDManager 的报告回调注册是 unsafe）。
+//! （直调 IOHIDManager 的报告回调注册是 unsafe），`set_open_exclusive(true)` 即 SeizeDevice。
 //!
-//! 当前**只共享打开、不抢独占**：共享 = 系统照常收到每一个按键，于是绑了槽的键会双份
-//! （原生事件 + 我们的动作）。独占优先/共享回退是既定方向，但要先给未绑的键配回注、
-//! 自己驱动长按连发，且手感必须真机复核——口径待用户拍板（`docs/plans/待用户确认.md` Q6）。
-//! shortcut: 共享模式待 Q6 拍板后改独占优先；在那之前绑槽键双份。
+//! 两种模式的语义（Q6 拍板 A+，口径与旧仓同源）：
+//! - **独占**：系统收不到任何事件。绑了槽的键跑动作；未绑的键按 [`keys::native_event`]
+//!   回注原生等价事件（音量走系统键），长按连发由 [`keys::RepeatGate`] 自驱。
+//!   语音键没有可回注的系统键——独占下它失灵，直到语音坞片（S12）接管，日志说破。
+//! - **共享回退**：打开前落设备级按键改写表（powermap，失败关闭）：电源键改 F20
+//!   （不映射则一按整机睡眠）、TV/主页/菜单/返回/语音在 HID 层禁用；
+//!   **映射表里有绑定的键也动态进禁用清单**（换表即重落）——系统收不到被绑的键，
+//!   双份就地消灭，未绑手势由读线程按独占同款规则回注。方向/OK/音量未绑时保持原生透传。
+//!   这条路用确定性的设备级改写替代旧仓会静默失效的 tap 抑制账本。
+//!   实测：BLE 遥控器被系统 HID 栈持有，seize 报 privilege violation（0xE00002C1），
+//!   本机这类设备实际就跑在共享模式上——共享不是降级，是这类设备的主路。
 //!
-//! 共享模式下电源键仍会直通系统（旧仓靠设备级按键改写表中和，那是 powermap 切片的事），
-//! 行为与本模块存在时一致，不算回归，但要在日志里说清楚。
+//! 独占前置：输入监控已授权。未授权抢独占 = 遥控器变成「App 收不到报告、系统也用不了」
+//! 的死设备（旧仓实锤），所以权限门不过就不抢。
+//! 占用识别：独占与共享都打不开 = 设备被别的程序独占（Karabiner/SayAll 类），状态里说破。
 //!
 //! 断线重连：设备消失时 `read_timeout` 可能永远返回 0 而不是报错，读线程靠不住，
 //! 死亡判定交给扫描节拍——路径从 `device_list` 里消失就剔除，读线程据此自己退出。
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,10 +33,13 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::remote::front::FrontApp;
-use crate::remote::inject;
-use crate::remote::keys::{now_millis, parse_usages, EdgeTracker, KeyEdge, RemoteButton};
-use crate::remote::profile::{self, DeviceProfile};
-use crate::remote::{actions, mapping, mode};
+use crate::remote::inject::{self, Injection};
+use crate::remote::keys::{
+    native_event, now_millis, parse_usages, EdgeTracker, KeyEdge, NativeEvent, RemoteButton,
+    RepeatGate,
+};
+use crate::remote::profile::{self, DeviceProfile, SeizePolicy};
+use crate::remote::{actions, mapping, mode, perms, powermap};
 
 /// hidapi 没有热插拔回调，靠 refresh 轮询收敛设备的出现与消失。
 const SCAN_INTERVAL: Duration = Duration::from_secs(5);
@@ -63,7 +75,7 @@ pub struct RemoteStatus {
     pub state: &'static str,
     pub profile: Option<&'static str>,
     pub display: Option<&'static str>,
-    /// `shared` 共享打开 / `none` 未打开
+    /// `exclusive` 独占接管（未绑键由我们回注）/ `shared` 共享回退 / `none` 未打开
     pub mode: &'static str,
     /// 方向键当前模式：`nav` 导航 / `mouse` 鼠标（S13，页面据此显示与切换）
     pub pointer: &'static str,
@@ -121,8 +133,8 @@ impl RemoteState {
             .lock()
             .expect("remote default map poisoned") = map;
         self.reload_front();
+        self.sync_powermap();
     }
-
     /// 按当前前台重算生效表：默认表或某张专属表刚落盘后都要调一次
     /// （专属表不进 `default_map`，走 `set_map` 会把默认表冲掉）。
     pub fn reload_front(&self) {
@@ -173,12 +185,29 @@ impl RemoteState {
             if let Some(handle) = handle {
                 let _ = handle.emit(EVENT_FRONT, &next);
             }
+            // 生效表换了，共享模式的动态禁用清单跟着换。
+            self.sync_powermap();
         }
     }
 
     /// 当前前台与生效表（页面初始值）。
     pub fn front_table(&self) -> FrontTable {
         self.front.lock().expect("remote front poisoned").clone()
+    }
+
+    /// 生效表变了：共享模式下把「有绑定的键」同步进设备级改写表（系统收不到它们，
+    /// 双份就地消灭）。独占模式与未连接时 no-op——独占下系统本来就什么都收不到。
+    fn sync_powermap(&self) {
+        if SHARED_OPEN.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+        let Some(prof) = self.get().profile_id() else {
+            return;
+        };
+        let map = self.map.lock().expect("remote map poisoned").clone();
+        if let Err(e) = powermap::apply_share_key_map(&bound_usages(prof, &map)) {
+            tracing::warn!(target: "remote::hid", "换表后更新按键改写表失败：{e}");
+        }
     }
 
     fn keys(&self) -> usize {
@@ -215,6 +244,10 @@ impl RemoteState {
 /// 已打开路径 → 接管代数。同一路径被新读线程接管时代数递增，
 /// 老读线程据此认出自己已经过期（僵尸句柄会把同一份报告再投一遍）。
 type OpenPaths = HashMap<String, u64>;
+
+/// 当前共享打开的读线程数：powermap 表是设备级共用的，
+/// 最后一条共享线程退出才清表（开一台失败就清会把在用的表连坐抹掉，旧仓实锤）。
+static SHARED_OPEN: AtomicUsize = AtomicUsize::new(0);
 
 /// 统一取锁：同一句 poisoned 提示散落五处迟早写串。
 fn paths(open: &Arc<Mutex<OpenPaths>>) -> std::sync::MutexGuard<'_, OpenPaths> {
@@ -313,7 +346,7 @@ fn scan_once(
         tracing::warn!(target: "remote::hid", path = %path,
             "设备已从系统消失，读线程将退出，等待重连");
     }
-    let mut opened_now: Option<&'static DeviceProfile> = None;
+    let mut opened_now: Option<(&'static DeviceProfile, &'static str)> = None;
     let mut last_err: Option<String> = None;
     let mut found = false;
     for (path, cpath, prof) in preferred {
@@ -328,22 +361,44 @@ fn scan_once(
             *generation += 1;
             guard.insert(path.clone(), *generation);
         }
-        match open_shared(api, &cpath) {
-            Ok(dev) => {
+        match open_device(
+            api,
+            &cpath,
+            prof,
+            &bound_usages(prof, &state.map.lock().expect("remote map poisoned")),
+        ) {
+            Ok((dev, exclusive)) => {
                 let verb = if *had_connected {
                     "已重新接管设备"
                 } else {
                     "已接管设备"
                 };
                 *had_connected = true;
+                let open_mode = if exclusive { "exclusive" } else { "shared" };
+                if !exclusive {
+                    SHARED_OPEN.fetch_add(1, Ordering::SeqCst);
+                }
                 tracing::info!(target: "remote::hid", profile = prof.id, path = %path,
-                    "{verb}（共享模式：系统照常收到事件，本模块只做旁路监听）");
-                opened_now = Some(prof);
+                    mode = open_mode, "{verb}");
+                opened_now = Some((prof, open_mode));
                 let app = app.clone();
                 let paths = Arc::clone(open);
                 let map = state.map.clone();
                 let gen = *generation;
-                std::thread::spawn(move || reader_thread(app, dev, prof, path, gen, paths, map));
+                std::thread::spawn(move || {
+                    reader_thread(
+                        app,
+                        dev,
+                        prof,
+                        Lease {
+                            path,
+                            generation: gen,
+                            open: paths,
+                        },
+                        map,
+                        exclusive,
+                    )
+                });
             }
             Err(e) => {
                 // 没开成就把路径还回去，下一轮扫描还能重试。
@@ -356,14 +411,17 @@ fn scan_once(
 
     let still_open = paths(open).len();
     if still_open > 0 {
-        // 本轮没新开设备时沿用当前在跑的档案，别把状态打回 scanning。
-        if let Some(prof) = opened_now.or_else(|| state.get().profile_id()) {
+        // 本轮没新开设备时沿用当前在跑的档案与打开方式，别把状态打回 scanning。
+        let prev = state.get();
+        if let Some((prof, open_mode)) =
+            opened_now.or_else(|| prev.profile_id().map(|p| (p, prev.mode)))
+        {
             state.set(
                 RemoteStatus {
                     state: "connected",
                     profile: Some(prof.id),
                     display: Some(prof.display),
-                    mode: "shared",
+                    mode: open_mode,
                     pointer: mode::id(),
                     detail: None,
                 },
@@ -392,40 +450,117 @@ impl RemoteStatus {
     }
 }
 
-/// 共享打开：本切片只监听不抢设备（见模块头）。
-fn open_shared(api: &HidApi, path: &CString) -> Result<HidDevice, String> {
+/// 映射表里有绑定的键的 usage 清单（共享模式 powermap 动态禁用项）。
+fn bound_usages(prof: &DeviceProfile, map: &mapping::KeyMap) -> Vec<u64> {
+    prof.keys
+        .iter()
+        .filter(|(_, b)| mapping::has_bindings(map, *b))
+        .map(|(u, _)| u64::from(*u))
+        .collect()
+}
+
+/// 独占优先、共享回退（Q6 拍板 A+）。独占**必须先过输入监控权限门**：
+/// 未授权抢独占 = 遥控器变成「App 收不到报告、系统也用不了」的死设备（旧仓实锤）。
+/// 共享回退前先落设备级按键改写表（powermap，失败关闭）。
+/// 独占与共享都打不开 = 设备被别的程序独占（Karabiner/SayAll 类），错误里说破。
+fn open_device(
+    api: &HidApi,
+    path: &CString,
+    prof: &DeviceProfile,
+    extra: &[u64],
+) -> Result<(HidDevice, bool), String> {
+    let may_seize = matches!(prof.seize, SeizePolicy::ExclusiveFirst);
+    if may_seize && perms::input_monitoring_granted() {
+        api.set_open_exclusive(true);
+        match api.open_path(path) {
+            Ok(dev) => return Ok((dev, true)),
+            Err(e) => {
+                tracing::warn!(target: "remote::hid", profile = prof.id,
+                    "独占打开失败（{e}），回退共享");
+            }
+        }
+    } else if may_seize {
+        tracing::warn!(target: "remote::hid", profile = prof.id,
+            "输入监控未授权，不抢独占（无权限抢独占 = 遥控器变死设备），回退共享");
+    }
+    if prof.power_map {
+        powermap::apply_share_key_map(extra)?;
+    }
     api.set_open_exclusive(false);
-    api.open_path(path).map_err(|e| e.to_string())
+    match api.open_path(path) {
+        Ok(dev) => Ok((dev, false)),
+        Err(e) => {
+            // 只有没有别的共享设备在场才清表：表是设备级共用的。
+            if prof.power_map && SHARED_OPEN.load(Ordering::SeqCst) == 0 {
+                powermap::clear_share_key_map();
+            }
+            Err(format!(
+                "设备打不开（独占与共享都失败，可能被 Karabiner/SayAll 类程序占用）：{e}"
+            ))
+        }
+    }
+}
+
+/// 读线程对设备路径的所有权凭证：据此认出自己是否过期（被剔除或被新代接管）与收尾摘牌。
+struct Lease {
+    path: String,
+    generation: u64,
+    open: Arc<Mutex<OpenPaths>>,
 }
 
 fn reader_thread(
     app: AppHandle,
     dev: HidDevice,
     prof: &'static DeviceProfile,
-    path: String,
-    generation: u64,
-    open: Arc<Mutex<OpenPaths>>,
+    lease: Lease,
     map: Arc<Mutex<mapping::KeyMap>>,
+    exclusive: bool,
 ) {
     let mut buf = [0u8; 128];
     let mut edges = EdgeTracker::default();
     let mut gestures = mapping::GestureTracker::default();
+    let mut repeat = RepeatGate::default();
     // 未知 usage 首次出现各报一次：语音键的真实来源要靠这行日志定，不猜。
     let mut seen_unknown: HashSet<u16> = HashSet::new();
+    // 「独占下这键没有原生等价」只说一次，不刷屏。
+    let mut uninjectable_noted = false;
+    // 共享模式改写表看门狗：读节拍 50ms，200 拍 ≈ 10s 复核一次。
+    let mut map_watch: u32 = 0;
     loop {
         match dev.read_timeout(&mut buf, READ_TIMEOUT_MS) {
-            // 读节拍也驱动手势判定：长按到点、单击窗到期都可能正落在没有报告的间隙里。
+            // 读节拍也驱动手势判定与连发：长按到点、单击窗到期都可能正落在没有报告的间隙里。
             Ok(0) => {
                 // 设备消失时 read 可能永远返回 0 而不是报错，所以由扫描节拍判死：
                 // 路径被剔除（或被新读线程接管）就说明自己过期了，退出并释放句柄。
-                if !paths(&open).contains_key(&path) {
+                if !paths(&lease.open).contains_key(&lease.path) {
                     tracing::warn!(target: "remote::hid", profile = prof.id,
                         "读线程退出（设备已从系统消失）");
                     break;
                 }
                 let now = Instant::now();
                 for (button, gesture) in gestures.tick(now) {
-                    fire(&app, &map, prof, button, gesture);
+                    fire(&app, &map, prof, button, gesture, exclusive);
+                }
+                if exclusive {
+                    // 独占后系统不自动重复，未绑键的长按连发由我们自驱。
+                    for button in repeat.tick(now) {
+                        inject_native(&app, button);
+                    }
+                } else if prof.power_map {
+                    // 改写表可被外部抹掉（设备重连丢属性、其他 app 整表覆盖），
+                    // 共享模式丢表 = 电源键直通弹关机框——发现缺失立刻重新落表。
+                    map_watch += 1;
+                    if map_watch >= 200 {
+                        map_watch = 0;
+                        let extra = bound_usages(prof, &map.lock().expect("remote map poisoned"));
+                        if powermap::share_key_map_missing(&extra) {
+                            tracing::warn!(target: "remote::hid",
+                                "按键改写表不在位（被外部清除？），重新落表");
+                            if let Err(e) = powermap::apply_share_key_map(&extra) {
+                                tracing::warn!(target: "remote::hid", "重新落表失败：{e}");
+                            }
+                        }
+                    }
                 }
             }
             Ok(n) => {
@@ -446,31 +581,51 @@ fn reader_thread(
                 let now = Instant::now();
                 for usage in down {
                     emit_key(&app, prof, "press", usage);
-                    if let Some(button) = prof.key_of(usage) {
-                        if button == RemoteButton::Power {
-                            tracing::warn!(target: "remote::hid", profile = prof.id,
-                                "共享模式下电源键直通系统（多半直接睡眠），槽里的动作只是额外一份");
-                        }
-                        // 鼠标模式下方向键/确认键就地推指针，不进手势判定——
-                        // 手势要等满双击窗，拿它挪指针会一顿一顿的。
-                        if let Some(injection) = mode::key_action(button) {
-                            inject::send(&app, injection);
+                    let Some(button) = prof.key_of(usage) else {
+                        continue;
+                    };
+                    // 鼠标模式下方向键/确认键就地推指针，不进手势判定——
+                    // 手势要等满双击窗，拿它挪指针会一顿一顿的。
+                    if let Some(injection) = mode::key_action(button) {
+                        inject::send(&app, injection);
+                        continue;
+                    }
+                    if exclusive {
+                        // 独占：任一槽有绑定的键走手势驱动（未绑槽的手势在 fire 里补注）；
+                        // 完全没绑的键按下即注原生等价 + 排连发，手感与真原生一致。
+                        let bound = mapping::has_bindings(
+                            &map.lock().expect("remote map poisoned"),
+                            button,
+                        );
+                        if !bound {
+                            if native_event(button) == NativeEvent::None && !uninjectable_noted {
+                                uninjectable_noted = true;
+                                tracing::warn!(target: "remote::hid", profile = prof.id,
+                                    "{}键没有可回注的原生等价，独占下不动作（等语音坞片接管）",
+                                    button.label());
+                            }
+                            inject_native(&app, button);
+                            repeat.press(button, now);
                             continue;
                         }
-                        if let Some(gesture) = gestures.press(button, now) {
-                            fire(&app, &map, prof, button, gesture);
-                        }
+                    }
+                    if let Some(gesture) = gestures.press(button, now) {
+                        fire(&app, &map, prof, button, gesture, exclusive);
                     }
                 }
                 for usage in up {
                     emit_key(&app, prof, "release", usage);
-                    if let Some(button) = prof.key_of(usage) {
-                        if mode::key_action(button).is_some() {
-                            continue; // 按下时已就地处理过
-                        }
-                        if let Some(gesture) = gestures.release(button, now) {
-                            fire(&app, &map, prof, button, gesture);
-                        }
+                    let Some(button) = prof.key_of(usage) else {
+                        continue;
+                    };
+                    if mode::key_action(button).is_some() {
+                        continue; // 按下时已就地处理过
+                    }
+                    if exclusive {
+                        repeat.release(button);
+                    }
+                    if let Some(gesture) = gestures.release(button, now) {
+                        fire(&app, &map, prof, button, gesture, exclusive);
                     }
                 }
             }
@@ -483,10 +638,17 @@ fn reader_thread(
     }
     edges.clear();
     gestures.clear();
+    repeat.clear();
+    if !exclusive && prof.power_map {
+        // 最后一条共享读线程退出才清表（表是设备级共用的，别连坐抹掉在用的）。
+        if SHARED_OPEN.fetch_sub(1, Ordering::SeqCst) <= 1 {
+            powermap::clear_share_key_map();
+        }
+    }
     // 只摘自己那一代：路径可能已被剔除并被新读线程接管，摘错会把在跑的读线程踢下线。
-    let mut guard = paths(&open);
-    if guard.get(&path) == Some(&generation) {
-        guard.remove(&path);
+    let mut guard = paths(&lease.open);
+    if guard.get(&lease.path) == Some(&lease.generation) {
+        guard.remove(&lease.path);
     }
 }
 
@@ -509,24 +671,36 @@ fn emit_key(app: &AppHandle, prof: &'static DeviceProfile, edge: &'static str, u
     );
 }
 
-/// 手势落地：查到绑定动作就执行，没绑槽就什么都不做（共享模式下原生事件本就该透传）。
+/// 手势落地：查到绑定动作就执行；没绑槽时——独占模式下系统没收到原生键，
+/// 该透传的手势在这里补注原生等价（[`unbound_native`]）；共享模式下原生本就该透传，不接管。
 fn fire(
     app: &AppHandle,
     map: &Arc<Mutex<mapping::KeyMap>>,
     prof: &'static DeviceProfile,
     button: RemoteButton,
     gesture: mapping::Gesture,
+    exclusive: bool,
 ) {
     // 只把动作取出来，锁当场还：动作里最慢的要等 5s（t3 命令行有界等待），
     // 握着锁跑它，换表（前台切换回调在主线程）和存表就一起卡在锁上——
     // 而注入是投主线程执行的，主线程一卡，整个通道跟着停。
-    let bound = {
+    let (bound, any_bound) = {
         let map = map.lock().expect("remote map poisoned");
-        mapping::lookup(&map, button, gesture).cloned()
+        (
+            mapping::lookup(&map, button, gesture).cloned(),
+            mapping::has_bindings(&map, button),
+        )
     };
     let Some(action) = bound else {
-        tracing::debug!(target: "remote::mapping", key = button.label(),
-            gesture = gesture_label(gesture), "该槽未绑动作，不接管");
+        // 未绑手势的回注：独占模式下系统没收到原生键，该透传的在这里补；
+        // 共享模式下只有被设备级改写表禁掉的键（有绑定的键）需要补——
+        // 没绑定的键原生自己透传，再注一发就是双份。
+        if (exclusive || any_bound) && unbound_native(button, gesture, any_bound) {
+            inject_native(app, button);
+        } else {
+            tracing::debug!(target: "remote::mapping", key = button.label(),
+                gesture = gesture_label(gesture), "该槽未绑动作，不接管");
+        }
         return;
     };
     tracing::info!(target: "remote::mapping", profile = prof.id, key = button.label(),
@@ -534,6 +708,32 @@ fn fire(
         "手势命中映射表，执行动作");
     if let Err(e) = actions::exec(&action, |injection| inject::send(app, injection)) {
         tracing::error!(target: "remote::mapping", key = button.label(), "动作执行失败：{e}");
+    }
+}
+
+/// 未绑手势是否要补注原生等价（仅独占模式调用）。
+///
+/// 方向键/OK：单击未绑 = 原生透传（导航刚需）；双击/长按未绑 = 什么都不做
+/// （旧仓口径：否则「双击没绑」也把原生键注出去，关不掉）。
+/// 其余键：按下时没绑定的已就地回注，走到这里的都有绑定——未绑槽补一发原生。
+fn unbound_native(button: RemoteButton, gesture: mapping::Gesture, any_bound: bool) -> bool {
+    match button {
+        RemoteButton::Up
+        | RemoteButton::Down
+        | RemoteButton::Left
+        | RemoteButton::Right
+        | RemoteButton::Ok => gesture == mapping::Gesture::Click,
+        _ => any_bound,
+    }
+}
+
+/// 键的原生等价事件回注出口（独占模式）。无原生等价的键（语音/back）静默——
+/// 语音键的「没归宿」在首次按下时已警告过一次。
+fn inject_native(app: &AppHandle, button: RemoteButton) {
+    match native_event(button) {
+        NativeEvent::None => {}
+        NativeEvent::Keyboard(key) => inject::send(app, Injection::Key { key, mods: 0 }),
+        NativeEvent::SystemKey(kind) => inject::send(app, Injection::SystemKey(kind)),
     }
 }
 
@@ -549,6 +749,26 @@ fn gesture_label(gesture: mapping::Gesture) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 独占回注规则（旧仓口径）：方向/OK 只有单击未绑才补原生，双击/长按未绑不补；
+    /// 其余键任一槽有绑定就补。
+    #[test]
+    fn unbound_native_rules() {
+        use mapping::Gesture::*;
+        for b in [
+            RemoteButton::Up,
+            RemoteButton::Down,
+            RemoteButton::Left,
+            RemoteButton::Right,
+            RemoteButton::Ok,
+        ] {
+            assert!(unbound_native(b, Click, true), "{b:?} 单击未绑该透传");
+            assert!(!unbound_native(b, Double, true), "{b:?} 双击未绑不该补注");
+            assert!(!unbound_native(b, Long, true), "{b:?} 长按未绑不该补注");
+        }
+        assert!(unbound_native(RemoteButton::Menu, Double, true));
+        assert!(!unbound_native(RemoteButton::Menu, Double, false));
+    }
 
     #[test]
     fn prunes_paths_that_vanished_from_device_list() {
@@ -580,10 +800,15 @@ mod tests {
         });
         let (path, prof) = hit.expect("没认领到任何已登记档案的设备：遥控器没开机/没配对？");
         let cpath = CString::new(path).unwrap();
-        let dev = open_shared(&api, &cpath).expect("共享打开失败");
+        let (dev, exclusive) = open_device(&api, &cpath, prof, &[]).expect("设备打开失败");
         // 能打开就算链路通；按键事件得人手按，由页面实时流或日志复核。
         assert!(dev.read_timeout(&mut [0u8; 8], 10).is_ok());
-        println!("已认领 {}（{}）", prof.display, prof.id);
+        println!(
+            "已认领 {}（{}，{}模式）",
+            prof.display,
+            prof.id,
+            if exclusive { "独占" } else { "共享" }
+        );
     }
 
     /// 真机自检：重连判定的前提是路径字符串在 `refresh_devices` 前后稳定。

@@ -24,6 +24,19 @@ pub struct DeviceProfile {
     pub report: ReportFormat,
     /// 该档案的键表（usage → 键）。
     pub keys: &'static [(u16, RemoteButton)],
+    /// 抢占策略：独占优先还是永不独占。
+    pub seize: SeizePolicy,
+    /// 共享回退前是否必须先落设备级按键改写表（powermap，失败关闭）。
+    pub power_map: bool,
+}
+
+/// 抢占策略。鼠标类档案必须 `SharedOnly`——抢走光标等于废了用户的鼠标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeizePolicy {
+    /// 独占优先、共享回退（独占先过输入监控权限门）。
+    ExclusiveFirst,
+    /// 永不独占，只共享监听。
+    SharedOnly,
 }
 
 impl DeviceProfile {
@@ -86,6 +99,8 @@ static XIAOMI_RC00X: DeviceProfile = DeviceProfile {
     pnp: (0x2717, 0x32B8),
     report: ReportFormat::KeyboardLe16 { report_id: 1 },
     keys: XIAOMI_RC00X_KEYS,
+    seize: SeizePolicy::ExclusiveFirst,
+    power_map: true,
 };
 
 static XIAOMI_GEN1: DeviceProfile = DeviceProfile {
@@ -95,6 +110,8 @@ static XIAOMI_GEN1: DeviceProfile = DeviceProfile {
     pnp: (0x2717, 0x32B0),
     report: ReportFormat::KeyboardLe16 { report_id: 1 },
     keys: XIAOMI_GEN1_KEYS,
+    seize: SeizePolicy::ExclusiveFirst,
+    power_map: true,
 };
 
 /// 全部已知档案（顺序即页面候选的稳定排序依据）。

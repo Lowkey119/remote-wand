@@ -16,6 +16,7 @@ pub mod mapping;
 pub mod mode;
 pub mod orca;
 pub mod perms;
+pub mod powermap;
 pub mod profile;
 
 pub use hid::{FrontTable, RemoteState, RemoteStatus};

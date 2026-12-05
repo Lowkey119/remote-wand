@@ -27,6 +27,9 @@ pub enum Injection {
         dy: i32,
     },
     MouseClick(MouseButton),
+    /// 媒体系统键（NSEvent systemDefined）：0=音量+ 1=音量- 2=静音。
+    /// 独占模式回注音量键走这条路——它们没有 kVK。
+    SystemKey(u8),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -73,6 +76,7 @@ fn apply(injection: Injection) -> Result<(), String> {
         Injection::Text(text) => macos::inject_text(&text),
         Injection::MouseMove { dx, dy } => macos::mouse_move_rel(dx, dy),
         Injection::MouseClick(button) => macos::mouse_click(button),
+        Injection::SystemKey(kind) => macos::system_key(kind),
     }
 }
 

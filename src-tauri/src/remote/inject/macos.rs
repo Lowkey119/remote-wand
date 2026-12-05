@@ -139,6 +139,26 @@ pub fn mouse_click(button: MouseButton) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 媒体系统键（音量±/静音）：没有 kVK，走 enigo 的 systemDefined 通道。
+/// 注入路径永远不许弹系统授权框（授权引导归授权页）。**必须在主线程调用**。
+pub fn system_key(kind: u8) -> Result<(), String> {
+    require_trusted()?;
+    let key = match kind {
+        0 => enigo::Key::VolumeUp,
+        1 => enigo::Key::VolumeDown,
+        2 => enigo::Key::VolumeMute,
+        _ => return Err(format!("暂不支持的系统键类型 {kind}")),
+    };
+    let mut e = Enigo::new(&Settings {
+        event_source_user_data: Some(EVENT_MARKER),
+        open_prompt_to_get_permissions: false,
+        ..Default::default()
+    })
+    .map_err(|e| format!("辅助功能不可用：{e}"))?;
+    e.key(key, Direction::Click)
+        .map_err(|e| format!("系统键注入失败：{e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
