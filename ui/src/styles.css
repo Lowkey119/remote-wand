@@ -15,35 +15,49 @@
   --color-warn: var(--c-warn);
   --color-bad: var(--c-bad);
   --color-accent: var(--c-accent);
+  --color-key-hl: var(--c-key-hl);
+  --color-sel-bg: var(--c-sel-bg);
+  --color-sel-ring: var(--c-sel-ring);
+  --color-focus: var(--c-focus);
 }
 
+/* S20：深绿墨底 / 暖白纸底两套，色值取自 llm-switch 主题口径（只读参考），
+   页面只认语义变量，换肤零 class 改动。每套独立达标：正文 ≥4.5:1、图形 ≥3:1。 */
 :root {
-  --c-canvas: #ffffff;
-  --c-surface: #f7f7f8;
-  --c-raised: #ececef;
-  --c-line: #e2e2e7;
-  --c-ink: #17171a;
-  --c-muted: #5a5a63;
-  --c-faint: #6b6b74;
-  --c-ok: #15703a;
-  --c-warn: #9a5709;
-  --c-bad: #b3261e;
-  --c-accent: #1d4ed8;
+  --c-canvas: #f5eed9;
+  --c-surface: #fbf6e9;
+  --c-raised: #e4d8b6;
+  --c-line: #cdbc92;
+  --c-ink: #2a2314;
+  --c-muted: #5a4a30;
+  --c-faint: #665537;
+  --c-ok: #0f6b46;
+  --c-warn: #7a5200;
+  --c-bad: #b0201a;
+  --c-accent: #0c5f6b;
+  --c-key-hl: #0e4f59;
+  --c-sel-bg: #e4d8b6;
+  --c-sel-ring: #0c5f6b;
+  --c-focus: #0c5f6b;
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --c-canvas: #101012;
-  --c-surface: #171719;
-  --c-raised: #202024;
-  --c-line: #2c2c32;
-  --c-ink: #ececef;
-  --c-muted: #a2a2ac;
-  --c-faint: #8a8a93;
-  --c-ok: #4cc07a;
-  --c-warn: #e0a44f;
-  --c-bad: #f2776d;
-  --c-accent: #7aa2ff;
+  --c-canvas: #06110d;
+  --c-surface: #0a1a14;
+  --c-raised: #143026;
+  --c-line: #1f4436;
+  --c-ink: #eff7f2;
+  --c-muted: #93b8a5;
+  --c-faint: #6f9c86;
+  --c-ok: #3ddc84;
+  --c-warn: #ffc24d;
+  --c-bad: #ff8080;
+  --c-accent: #22d3ee;
+  --c-key-hl: #22d3ee;
+  --c-sel-bg: #1e4a3d;
+  --c-sel-ring: #3ddc84;
+  --c-focus: #22d3ee;
   color-scheme: dark;
 }
 
@@ -70,7 +84,7 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--c-accent);
+  outline: 2px solid var(--c-focus);
   outline-offset: 2px;
 }
 

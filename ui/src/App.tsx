@@ -86,6 +86,7 @@ export default function App() {
     const paint = () => {
       const dark = theme === "dark" || (theme === "system" && media.matches);
       document.documentElement.dataset.theme = dark ? "dark" : "light";
+      document.documentElement.style.colorScheme = dark ? "dark" : "light";
     };
     paint();
     localStorage.setItem(THEME_KEY, theme);
