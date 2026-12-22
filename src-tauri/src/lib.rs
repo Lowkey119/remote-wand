@@ -191,6 +191,17 @@ fn remote_quickpanel_toggle(app: AppHandle) {
     }
 }
 
+/// 贴边成圆钮（S23）：缩到屏幕右缘，点圆钮或全局快捷键再展开。
+#[tauri::command]
+fn remote_quickpanel_collapse(app: AppHandle) {
+    remote::quickpanel::collapse(&app);
+}
+
+#[tauri::command]
+fn remote_quickpanel_expand(app: AppHandle) {
+    remote::quickpanel::expand(&app);
+}
+
 /// 执行一次面板条目：宏/动作走与遥控器按键同一条执行路径，命令走 sh -c 并留审计日志。
 #[tauri::command]
 fn remote_quickpanel_run(app: AppHandle, tab: String, index: usize) -> Result<(), String> {
@@ -330,6 +341,8 @@ pub fn run() {
             remote_quickpanel_show,
             remote_quickpanel_hide,
             remote_quickpanel_toggle,
+            remote_quickpanel_collapse,
+            remote_quickpanel_expand,
             remote_quickpanel_run,
             remote_voice_get,
             remote_voice_set,

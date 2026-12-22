@@ -2,13 +2,17 @@
 // 键位口径与 llm-switch 的 promptKeys 对齐：↑↓ 选条目、←→ 换 tab（环形 + 双发守卫）、
 // 确认 = 执行（命令条目两步确认）、Esc 收窗、菜单键（⌥Enter）直送。
 // 遥控器按下的键由后端注入成真键盘事件进这个窗口，所以这里只监听 window 键盘。
+// S23 贴边圆钮：窗口缩到 44×44 时整面变成一个圆钮，点它展开回记忆几何。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Magnet, Zap } from "lucide-react";
 
 interface QpItem { t?: string; macro?: string; cmd?: string; confirm?: boolean; action?: unknown }
 interface QpTab { key: string; label: string; type: string; sep?: boolean; items?: QpItem[] }
 
 const TAB_DOUBLE_MS = 120;
+/** 宽高都不超过它就算贴边圆钮态（圆钮本体 44px，留点余量防舍入）。 */
+const PILL_PX = 80;
 
 function title(it: QpItem, nameOf: (id: string) => string): string {
   if (it.macro?.trim()) return `动作 ${nameOf(it.macro)}`;
@@ -23,8 +27,17 @@ export function PanelWindow() {
   const [hi, setHi] = useState(0);
   const [pending, setPending] = useState<number | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [pill, setPill] = useState(false);
   const macroNames = useRef(new Map<string, string>());
   const lastTabAt = useRef(0);
+
+  // 贴边态判定跟窗口尺寸走：后端 collapse 把窗缩到 44×44，这里 resize 一响就换脸。
+  useEffect(() => {
+    const check = () => setPill(window.innerWidth <= PILL_PX && window.innerHeight <= PILL_PX);
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, []);
 
   useEffect(() => {
     invoke<{ tabs: QpTab[] }>("remote_quickpanel_get").then((cfg) => setTabs(cfg.tabs ?? [])).catch(() => {});
@@ -88,6 +101,21 @@ export function PanelWindow() {
     return () => window.removeEventListener("keydown", onKey);
   }, [tabs.length, items.length, hi, run]);
 
+  // 贴边态：整面变成一个圆钮，点开还原记忆几何（缩窗由后端 collapse 驱动）。
+  if (pill) {
+    return (
+      <button
+        type="button"
+        aria-label="展开快速面板"
+        title="展开快速面板"
+        onClick={() => void invoke("remote_quickpanel_expand").catch(() => {})}
+        className="flex h-full w-full items-center justify-center rounded-full bg-accent text-canvas hover:bg-key-hl"
+      >
+        <Zap className="h-5 w-5" aria-hidden />
+      </button>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col bg-canvas text-ink">
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1.5" role="tablist" aria-label="面板页签">
@@ -102,7 +130,18 @@ export function PanelWindow() {
             {t.label || t.key}
           </button>
         ))}
-        <span className="ml-auto text-[11px] text-faint">Esc 收起</span>
+        <span className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="贴边成圆钮"
+            title="贴边"
+            onClick={() => void invoke("remote_quickpanel_collapse").catch(() => {})}
+            className="rounded p-1 text-faint hover:bg-raised hover:text-ink"
+          >
+            <Magnet className="h-3.5 w-3.5" aria-hidden />
+          </button>
+          <span className="text-[11px] text-faint">Esc 收起</span>
+        </span>
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto py-1" aria-label="面板条目">
         {items.length === 0 ? (

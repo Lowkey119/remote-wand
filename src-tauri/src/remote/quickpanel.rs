@@ -273,23 +273,15 @@ pub fn show(app: &AppHandle) {
                 )
                 .title("快速面板")
                 .inner_size(380.0, 520.0)
-                .min_inner_size(260.0, 300.0)
+                // 下限放到圆钮尺寸：collapse 要能缩到 44×44（记忆几何另有 plausible() 把关）。
+                .min_inner_size(40.0, 40.0)
                 .resizable(true)
                 .always_on_top(true)
                 .decorations(false);
                 match builder.build() {
                     Ok(w) => {
                         // 位置尺寸还原走显式 Physical：记忆存的是 outer_position 物理像素，同单位还原。
-                        if let Some(g) = saved {
-                            let _ = w.set_position(Position::Physical(PhysicalPosition {
-                                x: g.x as i32,
-                                y: g.y as i32,
-                            }));
-                            let _ = w.set_size(Size::Physical(PhysicalSize {
-                                width: g.w as u32,
-                                height: g.h as u32,
-                            }));
-                        }
+                        apply_geom(&w, saved);
                         // 几何记忆只在建窗时挂一次：每次唤起都注册会堆积监听器。
                         let app_for_event = app.clone();
                         w.on_window_event(move |event| {
@@ -332,10 +324,70 @@ pub fn hide(app: &AppHandle) {
     });
 }
 
+/// 贴边圆钮（S23）：把浮窗缩成 44×44 钉在所在显示器右缘、垂直居中。
+/// 记忆几何不会被 44×44 污染——`plausible()` 拒收小于 260×300 的形状，展开时还原原几何。
+pub const PILL: f64 = 44.0;
+
+fn apply_geom(win: &tauri::WebviewWindow, g: Option<Geom>) {
+    let Some(g) = g.filter(|g| g.plausible()) else {
+        return;
+    };
+    let _ = win.set_position(Position::Physical(PhysicalPosition {
+        x: g.x as i32,
+        y: g.y as i32,
+    }));
+    let _ = win.set_size(Size::Physical(PhysicalSize {
+        width: g.w as u32,
+        height: g.h as u32,
+    }));
+}
+
+pub fn collapse(app: &AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let Some(w) = app.get_webview_window(WINDOW_LABEL) else {
+            return;
+        };
+        let Some(mon) = w
+            .current_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| app.primary_monitor().ok().flatten())
+        else {
+            tracing::warn!(target: "remote::quickpanel", "拿不到显示器几何，贴边跳过");
+            return;
+        };
+        let x = mon.position().x + mon.size().width as i32 - PILL as i32 - 8;
+        let y = mon.position().y + (mon.size().height as i32 - PILL as i32) / 2;
+        let _ = w.set_size(Size::Physical(PhysicalSize {
+            width: PILL as u32,
+            height: PILL as u32,
+        }));
+        let _ = w.set_position(Position::Physical(PhysicalPosition { x, y }));
+    });
+}
+
+/// 展开：已建窗则还原记忆几何再显示（collapse 后窗口还在，只是缩成圆钮）；没建过走 show。
+pub fn expand(app: &AppHandle) {
+    let app = app.clone();
+    let saved = load_geom().filter(|g| g.plausible());
+    let _ = app
+        .clone()
+        .run_on_main_thread(move || match app.get_webview_window(WINDOW_LABEL) {
+            Some(w) => {
+                apply_geom(&w, saved);
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            None => show(&app),
+        });
+}
+
 pub fn set_visible(app: &AppHandle, to: &str) {
     match to {
         "show" => show(app),
         "hide" => hide(app),
+        "snap" => collapse(app),
         _ if visible(app) => hide(app),
         _ => show(app),
     }
