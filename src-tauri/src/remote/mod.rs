@@ -12,11 +12,19 @@ pub mod herdr;
 pub mod hid;
 pub mod inject;
 pub mod keys;
+pub mod macros;
 pub mod mapping;
 pub mod mode;
 pub mod orca;
 pub mod perms;
 pub mod powermap;
 pub mod profile;
+pub mod quickpanel;
+#[cfg(target_os = "macos")]
+pub mod speech;
+#[cfg(not(target_os = "macos"))]
+#[path = "speech_stub.rs"]
+pub mod speech;
+pub mod voice;
 
 pub use hid::{FrontTable, RemoteState, RemoteStatus};

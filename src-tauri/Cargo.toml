@@ -35,6 +35,8 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
   "NSString",
+  "NSLocale",
+  "NSError",
   "NSNotification",
   "NSOperation",
   "block2",
@@ -45,3 +47,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "NSRunningApplication",
 ] }
 block2 = "0.6"
+
+# 语音坞：Apple Speech 流式转写 + AVAudioEngine 麦克风 tap（llm-switch 同批版本，只读对齐口径）。
+objc2-speech = { version = "0.3.2", default-features = false, features = [
+  "std", "block2", "objc2-avf-audio", "SFErrors", "SFSpeechRecognizer",
+  "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFTranscription",
+] }
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = [
+  "std", "block2", "AVAudioApplication", "AVAudioEngine", "AVAudioNode", "AVAudioIONode",
+  "AVAudioFormat", "AVAudioBuffer", "AVAudioTime", "AVAudioTypes",
+] }

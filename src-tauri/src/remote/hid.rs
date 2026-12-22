@@ -30,8 +30,9 @@ use std::time::{Duration, Instant};
 
 use hidapi::{HidApi, HidDevice};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
+use crate::remote::actions::Action;
 use crate::remote::front::FrontApp;
 use crate::remote::inject::{self, Injection};
 use crate::remote::keys::{
@@ -39,7 +40,7 @@ use crate::remote::keys::{
     RepeatGate,
 };
 use crate::remote::profile::{self, DeviceProfile, SeizePolicy};
-use crate::remote::{actions, mapping, mode, perms, powermap};
+use crate::remote::{actions, mapping, mode, perms, powermap, quickpanel};
 
 /// hidapi 没有热插拔回调，靠 refresh 轮询收敛设备的出现与消失。
 const SCAN_INTERVAL: Duration = Duration::from_secs(5);
@@ -586,8 +587,23 @@ fn reader_thread(
                     };
                     // 鼠标模式下方向键/确认键就地推指针，不进手势判定——
                     // 手势要等满双击窗，拿它挪指针会一顿一顿的。
+                    if quickpanel::visible(&app) {
+                        if let Some(injection) = panel_key(button) {
+                            inject::send(&app, injection);
+                            continue;
+                        }
+                    }
                     if let Some(injection) = mode::key_action(button) {
                         inject::send(&app, injection);
+                        continue;
+                    }
+                    if button == RemoteButton::Mic {
+                        // 语音键按下即开麦，松手在下面的 up 分支；不再进三槽手势判定。
+                        if let Some(voice) =
+                            app.try_state::<std::sync::Arc<crate::remote::voice::VoiceChannel>>()
+                        {
+                            voice.press(app.clone());
+                        }
                         continue;
                     }
                     if exclusive {
@@ -618,6 +634,17 @@ fn reader_thread(
                     let Some(button) = prof.key_of(usage) else {
                         continue;
                     };
+                    if button == RemoteButton::Mic {
+                        if let Some(voice) =
+                            app.try_state::<std::sync::Arc<crate::remote::voice::VoiceChannel>>()
+                        {
+                            voice.release();
+                        }
+                        continue;
+                    }
+                    if quickpanel::visible(&app) && panel_key(button).is_some() {
+                        continue; // 按下时已投给面板
+                    }
                     if mode::key_action(button).is_some() {
                         continue; // 按下时已就地处理过
                     }
@@ -706,9 +733,30 @@ fn fire(
     tracing::info!(target: "remote::mapping", profile = prof.id, key = button.label(),
         gesture = gesture_label(gesture), ?action,
         "手势命中映射表，执行动作");
+    if let Action::QuickPanel { to } = &action {
+        quickpanel::set_visible(app, to);
+        return;
+    }
     if let Err(e) = actions::exec(&action, |injection| inject::send(app, injection)) {
         tracing::error!(target: "remote::mapping", key = button.label(), "动作执行失败：{e}");
     }
+}
+
+/// 面板可见时的专用键位表：上下选条目、左右换 tab、确认执行、返回收窗、
+/// 菜单键 = ⌥Enter 直送、主页 = 下一个 tab。与常规三槽映射分流，互不串线。
+fn panel_key(button: RemoteButton) -> Option<Injection> {
+    let (key, mods) = match button {
+        RemoteButton::Up => (126, 0),
+        RemoteButton::Down => (125, 0),
+        RemoteButton::Left => (123, 0),
+        RemoteButton::Right => (124, 0),
+        RemoteButton::Ok => (36, 0),
+        RemoteButton::Back => (53, 0),
+        RemoteButton::Menu => (36, crate::remote::inject::mods::ALT),
+        RemoteButton::Home => (48, 0),
+        _ => return None,
+    };
+    Some(Injection::Key { key, mods })
 }
 
 /// 未绑手势是否要补注原生等价（仅独占模式调用）。

@@ -11,7 +11,11 @@ export type Action =
   | { kind: "herdr"; method: string; params?: unknown; fallback?: Action }
   | { kind: "t3"; args: string[]; fallback?: Action }
   | { kind: "orca"; method: string; params?: unknown; fallback?: Action }
-  | { kind: "pointerMode"; to: string };
+  | { kind: "pointerMode"; to: string }
+  /** 动作库引用（S21）：只存 id，步骤住宏库，改一次所有绑点同步生效。 */
+  | { kind: "macro"; id: string }
+  /** 快速面板显隐（S23）：`to` 取 show / hide / toggle。 */
+  | { kind: "quickPanel"; to: string };
 
 export type ActionKind = Action["kind"];
 export type DeepKind = "herdr" | "t3" | "orca";
@@ -27,6 +31,8 @@ export const KINDS: { id: ActionKind; label: string }[] = [
   { id: "t3", label: "t3 小灶" },
   { id: "orca", label: "orca 小灶" },
   { id: "pointerMode", label: "键鼠模式" },
+  { id: "macro", label: "动作库" },
+  { id: "quickPanel", label: "快速面板" },
 ];
 
 /** 深灶方法清单（取自各上游协议，页面只给选得出来的那些）。 */
@@ -72,6 +78,10 @@ export function emptyAction(kind: ActionKind): Action {
       return { kind: "t3", args: ["status"] };
     case "pointerMode":
       return { kind: "pointerMode", to: "toggle" };
+    case "macro":
+      return { kind: "macro", id: "" };
+    case "quickPanel":
+      return { kind: "quickPanel", to: "toggle" };
   }
 }
 
@@ -81,7 +91,7 @@ const cut = (s: string, n: number) => {
 };
 
 /** 槽位上的短展示：窄框里要能扫读，长值一律截断（完整值在编辑器里看）。 */
-export function fmtAction(a: Action): string {
+export function fmtAction(a: Action, macroName?: (id: string) => string): string {
   switch (a.kind) {
     case "shortcut":
       return fmtShortcut(a.key, a.mods);
@@ -101,6 +111,11 @@ export function fmtAction(a: Action): string {
       return `orca ${a.method}`;
     case "t3":
       return `t3 ${cut(a.args.join(" "), 12)}`;
+    case "macro":
+      // 宏只有 id，名字在宏库里；macroName 由调用方给，查不到宁可露 id。
+      return macroName ? macroName(a.id) : `动作 ${cut(a.id, 10)}`;
+    case "quickPanel":
+      return a.to === "hide" ? "收快速面板" : a.to === "show" ? "开快速面板" : "快速面板切换";
   }
 }
 

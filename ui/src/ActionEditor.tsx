@@ -1,5 +1,6 @@
 // 动作编辑器：一个槽位一个动作，类型清单与后端 9 种动作一一对应。
 // 深灶动作（herdr / t3 / orca）带「保底动作」递归位——计划的统一回落规则在界面上的落点。
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import {
   AppWindow,
@@ -8,11 +9,13 @@ import {
   Columns2,
   Fish,
   MousePointer2,
+  PanelLeft,
   Terminal,
   TextCursorInput,
   Trash2,
   Type,
   Waypoints,
+  Workflow,
 } from "lucide-react";
 import { MODS, capture } from "./shortcut";
 import {
@@ -35,6 +38,8 @@ const ICONS: Record<ActionKind, typeof Command> = {
   t3: Waypoints,
   orca: Fish,
   pointerMode: MousePointer2,
+  macro: Workflow,
+  quickPanel: PanelLeft,
 };
 
 const fieldCls =
@@ -46,6 +51,7 @@ export function ActionEditor({
   onClear,
   head,
   compact,
+  macros,
 }: {
   value: Action | null;
   onChange: (a: Action) => void;
@@ -53,6 +59,8 @@ export function ActionEditor({
   head?: string;
   /** 嵌套层（保底动作）不再重复整条类型条，只留一行小选单。 */
   compact?: boolean;
+  /** 动作库清单（绑宏用）：不传时编辑器自己读一次。 */
+  macros?: { id: string; name: string }[];
 }) {
   const kind = value?.kind ?? "shortcut";
   const pick = (k: ActionKind) => onChange(emptyAction(k));
@@ -95,7 +103,11 @@ export function ActionEditor({
         })}
       </div>
 
-      {value ? <Fields value={value} onChange={onChange} /> : <p className="text-[12px] text-muted">这个槽还没绑动作，选一个类型开始。</p>}
+      {value ? (
+        <Fields value={value} onChange={onChange} macros={macros} />
+      ) : (
+        <p className="text-[12px] text-muted">这个槽还没绑动作，选一个类型开始。</p>
+      )}
 
       {value && isDeepAction(value) && (
         <div className="rounded-[8px] border border-line bg-surface p-3">
@@ -124,7 +136,15 @@ export function ActionEditor({
   );
 }
 
-function Fields({ value, onChange }: { value: Action; onChange: (a: Action) => void }) {
+function Fields({
+  value,
+  onChange,
+  macros,
+}: {
+  value: Action;
+  onChange: (a: Action) => void;
+  macros?: { id: string; name: string }[];
+}) {
   switch (value.kind) {
     case "shortcut":
       return <ShortcutFields key={value.key} value={value} onChange={onChange} />;
@@ -179,6 +199,25 @@ function Fields({ value, onChange }: { value: Action; onChange: (a: Action) => v
           ))}
         </div>
       );
+    case "macro":
+      return <MacroField value={value} onChange={onChange} macros={macros} />;
+    case "quickPanel":
+      return (
+        <div className="flex gap-1">
+          {(["toggle", "show", "hide"] as const).map((to) => (
+            <button
+              key={to}
+              aria-pressed={value.to === to}
+              onClick={() => onChange({ ...value, to })}
+              className={`rounded-[6px] border px-2 py-1 text-[12px] ${
+                value.to === to ? "border-accent bg-surface text-ink" : "border-line text-muted hover:bg-raised"
+              }`}
+            >
+              {to === "toggle" ? "切换显隐" : to === "show" ? "打开" : "收起"}
+            </button>
+          ))}
+        </div>
+      );
     case "t3":
       return (
         <>
@@ -220,6 +259,50 @@ function Fields({ value, onChange }: { value: Action; onChange: (a: Action) => v
         </>
       );
   }
+}
+
+/** 绑宏：下拉选一条动作库里的宏（改宏所有绑点同步生效）。 */
+function MacroField({
+  value,
+  onChange,
+  macros,
+}: {
+  value: Extract<Action, { kind: "macro" }>;
+  onChange: (a: Action) => void;
+  macros?: { id: string; name: string }[];
+}) {
+  const [list, setList] = useState(macros ?? []);
+  useEffect(() => {
+    if (macros) { setList(macros); return; }
+    void invoke<{ id: string; name: string }[]>("remote_macros_get").then(setList).catch(() => setList([]));
+  }, [macros]);
+  const current = list.find((m) => m.id === value.id);
+  return (
+    <div className="space-y-2">
+      <label className="block text-[12px] text-muted">
+        选择动作
+        <select
+          className={`${fieldCls} mt-1`}
+          value={value.id}
+          onChange={(e) => onChange({ ...value, id: e.target.value })}
+        >
+          <option value="">（还没选）</option>
+          {list.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="text-[11px] text-faint">
+        {list.length === 0
+          ? "动作库还是空的，先在下面「我的动作」里建一条。"
+          : current
+            ? `已绑「${current.name}」，宏改一次这里同步生效。`
+            : "选一条动作；宏库里的动作改了，所有绑它的槽位一起变。"}
+      </p>
+    </div>
+  );
 }
 
 /** params 原样透传给上游协议，所以界面只管「这段 JSON 合不合法」。 */

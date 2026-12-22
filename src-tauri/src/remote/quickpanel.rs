@@ -1,0 +1,283 @@
+//! 快速面板配置（`<data_dir>/quickpanel.json`）：tab + 四类条目，校验与原子写盘。
+//!
+//! 形状与 llm-switch 的 quickpanel 口径一致（只读参考）：tab 的 `type` 决定导航语义，
+//! item 按 `macro > action > cmd > t` 优先级判执行种类；写盘一律整份校验后临时文件 rename，
+//! 半份配置会让面板整个空掉，比不保存糟得多。
+
+use crate::remote::actions::Action;
+use crate::remote::mapping;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+pub const TYPES: [&str; 5] = ["chars", "actions", "prompts", "skills", "config"];
+pub const EDITABLE_TYPES: [&str; 2] = ["chars", "actions"];
+pub const MAX_TABS: usize = 64;
+pub const MAX_ITEMS: usize = 512;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QpItem {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub t: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub n: String,
+    #[serde(default, rename = "macro", skip_serializing_if = "Option::is_none")]
+    pub macro_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cmd: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemKind {
+    Macro,
+    Action,
+    Command,
+    Text,
+    Empty,
+}
+
+impl QpItem {
+    pub fn kind(&self) -> ItemKind {
+        if self
+            .macro_ref
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            return ItemKind::Macro;
+        }
+        if self.action.is_some() {
+            return ItemKind::Action;
+        }
+        if !self.cmd.trim().is_empty() {
+            return ItemKind::Command;
+        }
+        if !self.t.trim().is_empty() {
+            return ItemKind::Text;
+        }
+        ItemKind::Empty
+    }
+    pub fn title(&self) -> String {
+        match self.kind() {
+            ItemKind::Macro => format!("动作 {}", self.macro_ref.as_deref().unwrap_or("")),
+            ItemKind::Action => "动作".into(),
+            ItemKind::Command | ItemKind::Text => self.t.clone(),
+            ItemKind::Empty => String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QpTab {
+    pub key: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub tab_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sep: bool,
+    #[serde(default)]
+    pub items: Vec<QpItem>,
+}
+
+impl QpTab {
+    pub fn editable(&self) -> bool {
+        EDITABLE_TYPES.contains(&self.tab_type.as_str())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QpConfig {
+    #[serde(default)]
+    pub tabs: Vec<QpTab>,
+}
+
+/// 出厂内容：两个空 tab。llm-switch 口径是「文件不存在 = 空面板」，但我们第一次进
+/// 编辑器得有两张能改的表，否则用户看见空列表不知道下一步做什么。
+pub fn builtin() -> QpConfig {
+    QpConfig {
+        tabs: vec![
+            QpTab {
+                key: "chars".into(),
+                label: "常用".into(),
+                tab_type: "chars".into(),
+                dynamic: None,
+                sep: false,
+                items: vec![],
+            },
+            QpTab {
+                key: "actions".into(),
+                label: "动作".into(),
+                tab_type: "actions".into(),
+                dynamic: None,
+                sep: false,
+                items: vec![],
+            },
+        ],
+    }
+}
+
+fn file() -> Option<std::path::PathBuf> {
+    mapping::dir().map(|d| d.join("quickpanel.json"))
+}
+
+pub fn load() -> QpConfig {
+    let Some(path) = file() else { return builtin() };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return builtin();
+    };
+    serde_json::from_str::<QpConfig>(&raw).unwrap_or_else(|e| {
+        tracing::error!(target: "remote::quickpanel", "快速面板配置读坏了，本轮用出厂表：{e}");
+        builtin()
+    })
+}
+
+/// 校验 + 归一（去空白、空条目不落盘）。错误文案直接给人看。
+pub fn validate(config: &mut QpConfig) -> Result<(), String> {
+    if config.tabs.len() > MAX_TABS {
+        return Err(format!("tab 太多（上限 {MAX_TABS} 个）"));
+    }
+    let mut keys: Vec<String> = Vec::with_capacity(config.tabs.len());
+    for (i, tab) in config.tabs.iter_mut().enumerate() {
+        tab.key = tab.key.trim().to_string();
+        tab.label = tab.label.trim().to_string();
+        if tab.key.is_empty() {
+            return Err(format!("第 {} 个 tab 缺 key", i + 1));
+        }
+        if keys.contains(&tab.key) {
+            return Err(format!("tab key「{}」重复", tab.key));
+        }
+        keys.push(tab.key.clone());
+        if tab.label.is_empty() {
+            return Err(format!("tab「{}」缺名称", tab.key));
+        }
+        if !TYPES.contains(&tab.tab_type.as_str()) {
+            return Err(format!(
+                "tab「{}」类型「{}」不认识（可用：{}）",
+                tab.key,
+                tab.tab_type,
+                TYPES.join(" / ")
+            ));
+        }
+        if tab.items.len() > MAX_ITEMS {
+            return Err(format!("tab「{}」条目太多（上限 {MAX_ITEMS} 条）", tab.key));
+        }
+        tab.items.retain(|it| it.kind() != ItemKind::Empty);
+        for it in &tab.items {
+            if let Some(id) = it.macro_ref.as_deref() {
+                if id.trim().is_empty() {
+                    return Err("动作引用是空的".into());
+                }
+            }
+            if it.confirm && it.kind() != ItemKind::Command {
+                return Err("两步确认只能给命令条目用".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 整份写盘：先用同一份校验再原子替换，失败原文件一个字节都不动。
+pub fn save(mut config: QpConfig) -> Result<QpConfig, String> {
+    validate(&mut config)?;
+    let path = file().ok_or("拿不到用户目录，存不了快速面板")?;
+    let raw = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+    mapping::atomic_write(&path, &raw)?;
+    tracing::info!(target: "remote::quickpanel", path = %path.display(), tabs = config.tabs.len(), "快速面板已保存");
+    Ok(config)
+}
+
+pub fn find<'a>(config: &'a QpConfig, tab: &str, index: usize) -> Option<&'a QpItem> {
+    config.tabs.iter().find(|t| t.key == tab)?.items.get(index)
+}
+
+// ── 浮窗：首次唤起才建，之后只 show/hide。窗口操作必须回主线程（IPC 线程直接
+// show 在 macOS 上会静默失效），焦点归还给主窗口，不让面板偷走键盘。
+pub const WINDOW_LABEL: &str = "quickpanel";
+
+pub fn visible(app: &AppHandle) -> bool {
+    app.get_webview_window(WINDOW_LABEL)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+pub fn show(app: &AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let win = match app.get_webview_window(WINDOW_LABEL) {
+            Some(w) => w,
+            None => {
+                match WebviewWindowBuilder::new(
+                    &app,
+                    WINDOW_LABEL,
+                    WebviewUrl::App("quickpanel.html".into()),
+                )
+                .title("快速面板")
+                .inner_size(380.0, 520.0)
+                .min_inner_size(260.0, 300.0)
+                .resizable(true)
+                .always_on_top(true)
+                .decorations(false)
+                .build()
+                {
+                    Ok(w) => w,
+                    Err(e) => {
+                        tracing::error!(target: "remote::quickpanel", "浮窗创建失败：{e}");
+                        return;
+                    }
+                }
+            }
+        };
+        if let Err(e) = win.show() {
+            tracing::error!(target: "remote::quickpanel", "浮窗显示失败：{e}");
+        }
+        let _ = win.set_focus();
+    });
+}
+
+pub fn hide(app: &AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if let Some(w) = app.get_webview_window(WINDOW_LABEL) {
+            let _ = w.hide();
+        }
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_focus();
+        }
+    });
+}
+
+pub fn set_visible(app: &AppHandle, to: &str) {
+    match to {
+        "show" => show(app),
+        "hide" => hide(app),
+        _ if visible(app) => hide(app),
+        _ => show(app),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_kind_priority_and_validate() {
+        let it = QpItem {
+            t: "名字".into(),
+            cmd: "echo hi".into(),
+            ..Default::default()
+        };
+        assert_eq!(it.kind(), ItemKind::Command);
+        assert_eq!(it.title(), "名字");
+        let mut cfg = builtin();
+        cfg.tabs[0].label = " ".into();
+        assert!(validate(&mut cfg).is_err());
+        let mut cfg = builtin();
+        cfg.tabs[0].items.push(QpItem::default());
+        validate(&mut cfg).unwrap();
+        assert!(cfg.tabs[0].items.is_empty());
+    }
+}

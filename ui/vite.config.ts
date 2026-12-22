@@ -11,5 +11,12 @@ export default defineConfig({
   build: {
     target: "es2021",
     outDir: "dist",
+    rollupOptions: {
+      // 主窗口 + 快速面板浮窗两个入口；Tauri 用 quickpanel.html 建浮窗。
+      input: {
+        main: "index.html",
+        quickpanel: "quickpanel.html",
+      },
+    },
   },
 });

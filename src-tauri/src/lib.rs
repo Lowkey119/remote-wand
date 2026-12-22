@@ -6,7 +6,7 @@
 pub mod remote;
 
 use remote::{RemoteState, RemoteStatus};
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
 
 #[tauri::command]
 fn ping() -> String {
@@ -137,6 +137,152 @@ fn table_path(bundle: &str) -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| "这个前台 App 认不出身份，建不了专属表".to_string())
 }
 
+/* ── 动作库（S21）：宏的增删改查与排序。槽位存引用，执行时按 id 取整条。 ── */
+#[tauri::command]
+fn remote_macros_get() -> Vec<remote::macros::Macro> {
+    remote::macros::list()
+}
+
+#[tauri::command]
+fn remote_macro_save(def: remote::macros::Macro) -> Result<remote::macros::Macro, String> {
+    remote::macros::upsert(def)
+}
+
+#[tauri::command]
+fn remote_macro_delete(id: &str) -> Result<(), String> {
+    remote::macros::delete(id)
+}
+
+#[tauri::command]
+fn remote_macro_reorder(ids: Vec<String>) -> Result<(), String> {
+    remote::macros::reorder(&ids)
+}
+
+/* ── 快速面板（S23）：配置整份读写 + 条目执行 + 浮窗显隐。 ── */
+#[tauri::command]
+fn remote_quickpanel_get() -> remote::quickpanel::QpConfig {
+    remote::quickpanel::load()
+}
+
+#[tauri::command]
+fn remote_quickpanel_set(
+    tabs: Vec<remote::quickpanel::QpTab>,
+) -> Result<Vec<remote::quickpanel::QpTab>, String> {
+    remote::quickpanel::save(remote::quickpanel::QpConfig { tabs }).map(|c| c.tabs)
+}
+
+#[tauri::command]
+fn remote_quickpanel_show(app: AppHandle) {
+    remote::quickpanel::show(&app);
+}
+
+#[tauri::command]
+fn remote_quickpanel_hide(app: AppHandle) {
+    remote::quickpanel::hide(&app);
+}
+
+#[tauri::command]
+fn remote_quickpanel_toggle(app: AppHandle) {
+    if remote::quickpanel::visible(&app) {
+        remote::quickpanel::hide(&app);
+    } else {
+        remote::quickpanel::show(&app);
+    }
+}
+
+/// 执行一次面板条目：宏/动作走与遥控器按键同一条执行路径，命令走 sh -c 并留审计日志。
+#[tauri::command]
+fn remote_quickpanel_run(app: AppHandle, tab: String, index: usize) -> Result<(), String> {
+    use remote::inject::Injection;
+    let cfg = remote::quickpanel::load();
+    let item =
+        remote::quickpanel::find(&cfg, &tab, index).ok_or("这条面板内容已经不在了，重新选一条")?;
+    match item.kind() {
+        remote::quickpanel::ItemKind::Text => {
+            remote::inject::send(&app, Injection::Text(item.t.clone()));
+        }
+        remote::quickpanel::ItemKind::Macro => {
+            let id = item.macro_ref.clone().ok_or("动作引用丢了")?;
+            let mut emit = |i: Injection| remote::inject::send(&app, i);
+            remote::macros::exec_by_id(&id, &mut emit)?;
+        }
+        remote::quickpanel::ItemKind::Action => {
+            let action = item.action.clone().ok_or("动作丢了")?;
+            remote::actions::exec(&action, |i| remote::inject::send(&app, i))?;
+        }
+        remote::quickpanel::ItemKind::Command => {
+            let cmd = item.cmd.clone();
+            let out = std::process::Command::new("sh")
+                .args(["-c", &cmd])
+                .output()
+                .map_err(|e| format!("命令起不来：{e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "命令退出码 {}：{}",
+                    out.status.code().unwrap_or(-1),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            if let Some(dir) = remote::mapping::dir() {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join("actions.log"))
+                {
+                    let _ = writeln!(
+                        f,
+                        "{}\t{}\t{}",
+                        chrono_stamp(),
+                        item.t,
+                        cmd.replace('\n', " ")
+                    );
+                }
+            }
+        }
+        remote::quickpanel::ItemKind::Empty => return Err("这条面板内容是空的".into()),
+    }
+    Ok(())
+}
+
+fn chrono_stamp() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    ms.to_string()
+}
+
+/* ── 语音坞（S12）：系统转写 hold-to-talk 的偏好与显式开关。 ── */
+#[tauri::command]
+fn remote_voice_get(
+    state: tauri::State<'_, std::sync::Arc<remote::voice::VoiceChannel>>,
+) -> serde_json::Value {
+    state.snapshot()
+}
+
+#[tauri::command]
+fn remote_voice_set(
+    settings: remote::voice::Settings,
+    state: tauri::State<'_, std::sync::Arc<remote::voice::VoiceChannel>>,
+) -> Result<remote::voice::Settings, String> {
+    state.set_settings(settings)
+}
+
+#[tauri::command]
+fn remote_voice_press(
+    app: AppHandle,
+    state: tauri::State<'_, std::sync::Arc<remote::voice::VoiceChannel>>,
+) {
+    let ch = state.inner().clone();
+    ch.press(app);
+}
+
+#[tauri::command]
+fn remote_voice_release(state: tauri::State<'_, std::sync::Arc<remote::voice::VoiceChannel>>) {
+    state.release();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -156,6 +302,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(RemoteState::startup())
+        .manage(std::sync::Arc::new(remote::voice::VoiceChannel::new()))
         .invoke_handler(tauri::generate_handler![
             ping,
             remote_status,
@@ -172,6 +319,20 @@ pub fn run() {
             remote_scheme_load,
             remote_scheme_delete,
             remote_pointer_mode,
+            remote_macros_get,
+            remote_macro_save,
+            remote_macro_delete,
+            remote_macro_reorder,
+            remote_quickpanel_get,
+            remote_quickpanel_set,
+            remote_quickpanel_show,
+            remote_quickpanel_hide,
+            remote_quickpanel_toggle,
+            remote_quickpanel_run,
+            remote_voice_get,
+            remote_voice_set,
+            remote_voice_press,
+            remote_voice_release,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

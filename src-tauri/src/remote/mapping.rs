@@ -136,7 +136,7 @@ pub fn builtin() -> KeyMap {
 }
 
 /// 配置目录（集中定义，别处不拼路径）。
-fn dir() -> Option<std::path::PathBuf> {
+pub(crate) fn dir() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .map(|home| std::path::PathBuf::from(home).join("Library/Application Support/remote-wand"))
 }
@@ -255,16 +255,21 @@ pub fn save_file(raw: &str) -> Result<KeyMap, String> {
     save_at(path, raw)
 }
 
-/// 校验并落盘到指定路径（默认表与专属表同一套写法）。
-pub fn save_at(path: std::path::PathBuf, raw: &str) -> Result<KeyMap, String> {
-    let map: KeyMap = serde_json::from_str(raw).map_err(|e| format!("映射表格式不对：{e}"))?;
+/// 先写临时文件再改名：写一半断电不会把在用的文件变成半截 JSON。动作库共用。
+pub(crate) fn atomic_write(path: &std::path::Path, raw: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
     }
-    // 先写临时文件再改名：写一半断电不会把在用的表变成半截 JSON。
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, raw).map_err(|e| format!("写入失败：{e}"))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("替换失败：{e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("替换失败：{e}"))?;
+    Ok(())
+}
+
+/// 校验并落盘到指定路径（默认表与专属表同一套写法）。
+pub fn save_at(path: std::path::PathBuf, raw: &str) -> Result<KeyMap, String> {
+    let map: KeyMap = serde_json::from_str(raw).map_err(|e| format!("映射表格式不对：{e}"))?;
+    atomic_write(&path, raw)?;
     tracing::info!(target: "remote::mapping", path = %path.display(), keys = map.len(), "映射表已保存并热加载");
     Ok(map)
 }

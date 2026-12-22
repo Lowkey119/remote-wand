@@ -57,6 +57,7 @@ export function KeyMapPanel({
   onSelect,
   onHover,
   onSlot,
+  macros,
 }: {
   keys: KeyInfo[];
   map: KeyMap;
@@ -68,7 +69,10 @@ export function KeyMapPanel({
   onSelect: (s: Sel) => void;
   onHover: (id: string | null) => void;
   onSlot: (key: string, slot: Slot, action: Action | null) => void;
+  /** 动作库清单：槽位上的宏引用要显示宏名。 */
+  macros?: { id: string; name: string }[];
 }) {
+  const nameOf = (id: string) => macros?.find((m) => m.id === id)?.name ?? id;
   const band = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -188,6 +192,7 @@ export function KeyMapPanel({
                 if (el) cardRefs.current.set(k.id, el);
                 else cardRefs.current.delete(k.id);
               }}
+              nameOf={nameOf}
             />
           ))}
         </div>
@@ -224,6 +229,7 @@ export function KeyMapPanel({
                 if (el) cardRefs.current.set(k.id, el);
                 else cardRefs.current.delete(k.id);
               }}
+              nameOf={nameOf}
             />
           ))}
         </div>
@@ -236,6 +242,7 @@ export function KeyMapPanel({
             value={selAction}
             onChange={(a) => onSlot(sel.key, sel.slot, a)}
             onClear={() => onSlot(sel.key, sel.slot, null)}
+            macros={macros}
           />
         ) : (
           <p className="text-[12px] text-muted">
@@ -255,6 +262,7 @@ function KeyCard({
   onSelect,
   onHover,
   regCard,
+  nameOf,
 }: {
   k: KeyInfo;
   map: KeyMap;
@@ -263,6 +271,7 @@ function KeyCard({
   onSelect: (s: Sel) => void;
   onHover: (id: string | null) => void;
   regCard: (el: HTMLDivElement | null) => void;
+  nameOf: (id: string) => string;
 }) {
   const Icon = iconOf(k.id);
   const slots = map[k.id] ?? {};
@@ -288,17 +297,17 @@ function KeyCard({
               key={s.id}
               onClick={() => onSelect({ key: k.id, slot: s.id })}
               aria-pressed={active}
-              title={action ? fmtAction(action) : `未绑定 · ${s.label}`}
+              title={action ? fmtAction(action, nameOf) : `未绑定 · ${s.label}`}
               className={`min-w-0 rounded-[6px] border px-1.5 py-1 text-left transition-colors ${
                 active
                   ? "border-accent bg-surface ring-1 ring-accent"
                   : action
                     ? "border-line bg-surface hover:bg-raised"
-                    : "border-dashed border-line text-faint hover:bg-raised"
+                    : "border-transparent text-faint hover:bg-raised"
               }`}
             >
               <span className="block text-[10px] text-faint">{s.label}</span>
-              <span className="block truncate text-[11px] text-ink">{action ? fmtAction(action) : "—"}</span>
+              <span className="block truncate text-[11px] text-ink">{action ? fmtAction(action, nameOf) : "—"}</span>
             </button>
           );
         })}

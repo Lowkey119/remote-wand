@@ -11,10 +11,15 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
+  Sparkles,
   Sun,
   Trash2,
 } from "lucide-react";
 import { KeyMapPanel, type KeyInfo, type Sel } from "./KeyMapPanel";
+import { MacroBoard } from "./MacroBoard";
+import { QuickPanelBoard } from "./QuickPanelBoard";
+import { VoiceDock } from "./VoiceDock";
+import type { Macro } from "./macros";
 import { useKeyFlash } from "./useKeyFlash";
 import { boundCount, parseMap, serializeMap, setSlot } from "./action";
 
@@ -49,6 +54,7 @@ const THEMES: { id: ThemePref; label: string; icon: typeof Sun }[] = [
 ];
 const TABS = [
   { id: "map", label: "按键映射", icon: Keyboard },
+  { id: "actions", label: "动作库", icon: Sparkles },
   { id: "schemes", label: "预存方案", icon: Archive },
   { id: "timing", label: "键时序", icon: Clock },
   { id: "device", label: "设备与授权", icon: ShieldCheck },
@@ -74,6 +80,8 @@ export default function App() {
   const [timing, setTiming] = useState<Timing | null>(null);
   const [schemes, setSchemes] = useState<Scheme[]>([]);
   const [schemeName, setSchemeName] = useState("");
+  const [macros, setMacros] = useState<Macro[]>([]);
+  const [dockMode, setDockMode] = useState<"macros" | "panel">("macros");
   const [notice, setNotice] = useState<Notice>(null);
   const [saving, setSaving] = useState(false);
   const { live, held, after } = useKeyFlash(
@@ -120,6 +128,9 @@ export default function App() {
   const reloadSchemes = useCallback(() => {
     invoke<Scheme[]>("remote_schemes").then(setSchemes).catch(() => setSchemes([]));
   }, []);
+  const reloadMacros = useCallback(() => {
+    invoke<Macro[]>("remote_macros_get").then(setMacros).catch(() => setMacros([]));
+  }, []);
 
   useEffect(() => {
     invoke<Status>("remote_status").then(setStatus).catch(() => {});
@@ -129,7 +140,8 @@ export default function App() {
     loadTable(null);
     reloadPerms();
     reloadSchemes();
-  }, [loadTable, reloadPerms, reloadSchemes]);
+    reloadMacros();
+  }, [loadTable, reloadPerms, reloadSchemes, reloadMacros]);
 
   useEffect(() => {
     const stop = [
@@ -330,6 +342,7 @@ export default function App() {
                   onSelect={setSel}
                   onHover={setHover}
                   onSlot={(key, slot, action) => commit(setSlot(parsed.map, key, slot, action))}
+                  macros={macros}
                 />
               )
             ) : (
@@ -354,6 +367,30 @@ export default function App() {
                 </span>
               )}
             </div>
+          </Section>
+        )}
+
+        {tab === "actions" && (
+          <Section
+            title="动作库"
+            sub="把常用组合步骤存成动作，映射表里按槽引用；快速面板是另一套可唤起的小面板"
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <div role="group" aria-label="动作库档位" className="flex gap-1">
+                  <Seg active={dockMode === "macros"} onClick={() => setDockMode("macros")}>我的动作</Seg>
+                  <Seg active={dockMode === "panel"} onClick={() => setDockMode("panel")}>快速面板</Seg>
+                </div>
+                <Button onClick={() => void invoke("remote_quickpanel_toggle").catch(() => {})}>
+                  浮窗预览
+                </Button>
+              </div>
+            }
+          >
+            {dockMode === "macros" ? (
+              <MacroBoard onNotice={setNotice} onChanged={reloadMacros} />
+            ) : (
+              <QuickPanelBoard macros={macros} onNotice={setNotice} />
+            )}
           </Section>
         )}
 
@@ -506,6 +543,13 @@ export default function App() {
                 <p className="mt-3 rounded-[6px] bg-surface px-3 py-2 text-[12px] text-muted">{status.detail}</p>
               )}
             </Section>
+            <div className="md:col-span-2">
+              <Section title="语音" sub="按住遥控器语音键开麦，系统转写后注入当前输入框；语音键是专用键，不参与映射">
+                <div className="max-w-[460px]">
+                  <VoiceDock onNotice={setNotice} />
+                </div>
+              </Section>
+            </div>
           </div>
         )}
       </main>

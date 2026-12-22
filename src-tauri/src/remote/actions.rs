@@ -10,6 +10,7 @@ use crate::remote::axfocus;
 use crate::remote::cli;
 use crate::remote::herdr;
 use crate::remote::inject::Injection;
+use crate::remote::macros;
 use crate::remote::mode;
 use crate::remote::orca;
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,11 @@ pub enum Action {
     /// 键鼠模式切换（计划 §三 必做 8）：`to` 取 `toggle` / `mouse` / `nav`。
     /// 鼠标模式下方向键推指针、确认键当左键，见 [`crate::remote::mode`]。
     PointerMode { to: String },
+    /// 动作库引用（S21）：`id` 指向 `macros.json` 里的一条宏。
+    Macro { id: String },
+    /// 快速面板显隐（S23）：`to` 取 `show` / `hide` / `toggle`。
+    /// 需要窗口句柄，由 HID 通道在 `fire()` 里直接处理，不进通用 `exec()`。
+    QuickPanel { to: String },
 }
 
 /// 执行动作。`emit` 决定注入事件往哪儿投递（生产是 `inject::send`，测试是收集起来断言）。
@@ -88,6 +94,13 @@ pub fn exec(action: &Action, mut emit: impl FnMut(Injection)) -> Result<(), Stri
         Action::T3 { args, fallback } => run_cli("t3", args, fallback.as_deref(), &mut emit)?,
         Action::PointerMode { to } => {
             mode::set(to)?;
+        }
+        // 这里不能写 `&mut emit`：exec/exec_by_id 的 emit 是泛型 FnMut，
+        // 引用再引用会把 trait 解析撑爆（rustc E0275），只能包一层闭包。
+        #[allow(clippy::redundant_closure)]
+        Action::Macro { id } => macros::exec_by_id(id, &mut emit)?,
+        Action::QuickPanel { .. } => {
+            return Err("快速面板动作要在设备通道里执行".into());
         }
         Action::Orca {
             method,
