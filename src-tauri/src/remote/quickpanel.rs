@@ -7,7 +7,10 @@
 use crate::remote::actions::Action;
 use crate::remote::mapping;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl,
+    WebviewWindowBuilder,
+};
 
 pub const TYPES: [&str; 5] = ["chars", "actions", "prompts", "skills", "config"];
 pub const EDITABLE_TYPES: [&str; 2] = ["chars", "actions"];
@@ -198,6 +201,57 @@ pub fn find<'a>(config: &'a QpConfig, tab: &str, index: usize) -> Option<&'a QpI
 // show 在 macOS 上会静默失效），焦点归还给主窗口，不让面板偷走键盘。
 pub const WINDOW_LABEL: &str = "quickpanel";
 
+/// 浮窗位置尺寸记忆（S23）：物理像素，拖拽/改尺寸即落盘，下次唤起还原。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Geom {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Geom {
+    fn plausible(&self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.w >= 260.0 && self.h >= 300.0
+    }
+}
+
+fn geom_file() -> Option<std::path::PathBuf> {
+    mapping::dir().map(|d| d.join("quickpanel-geom.json"))
+}
+
+pub fn load_geom() -> Option<Geom> {
+    let path = geom_file()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    let g: Geom = serde_json::from_str(&raw).ok()?;
+    g.plausible().then_some(g)
+}
+
+fn save_geom(g: &Geom) {
+    let Some(path) = geom_file() else { return };
+    if let Ok(raw) = serde_json::to_string(g) {
+        if let Err(e) = mapping::atomic_write(&path, &raw) {
+            tracing::warn!(target: "remote::quickpanel", "浮窗几何落盘失败：{e}");
+        }
+    }
+}
+
+/// 把当前窗口几何记下来；读不到就什么都不做（记忆是增强，不该挡唤起）。
+fn remember(win: &tauri::WebviewWindow) {
+    let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
+        return;
+    };
+    let g = Geom {
+        x: pos.x as f64,
+        y: pos.y as f64,
+        w: size.width as f64,
+        h: size.height as f64,
+    };
+    if g.plausible() {
+        save_geom(&g);
+    }
+}
+
 pub fn visible(app: &AppHandle) -> bool {
     app.get_webview_window(WINDOW_LABEL)
         .and_then(|w| w.is_visible().ok())
@@ -206,11 +260,13 @@ pub fn visible(app: &AppHandle) -> bool {
 
 pub fn show(app: &AppHandle) {
     let app = app.clone();
+    // 只认合理几何：坏档当没有记忆，用默认尺寸起窗。
+    let saved = load_geom().filter(|g| g.plausible());
     let _ = app.clone().run_on_main_thread(move || {
         let win = match app.get_webview_window(WINDOW_LABEL) {
             Some(w) => w,
             None => {
-                match WebviewWindowBuilder::new(
+                let builder = WebviewWindowBuilder::new(
                     &app,
                     WINDOW_LABEL,
                     WebviewUrl::App("quickpanel.html".into()),
@@ -220,10 +276,35 @@ pub fn show(app: &AppHandle) {
                 .min_inner_size(260.0, 300.0)
                 .resizable(true)
                 .always_on_top(true)
-                .decorations(false)
-                .build()
-                {
-                    Ok(w) => w,
+                .decorations(false);
+                match builder.build() {
+                    Ok(w) => {
+                        // 位置尺寸还原走显式 Physical：记忆存的是 outer_position 物理像素，同单位还原。
+                        if let Some(g) = saved {
+                            let _ = w.set_position(Position::Physical(PhysicalPosition {
+                                x: g.x as i32,
+                                y: g.y as i32,
+                            }));
+                            let _ = w.set_size(Size::Physical(PhysicalSize {
+                                width: g.w as u32,
+                                height: g.h as u32,
+                            }));
+                        }
+                        // 几何记忆只在建窗时挂一次：每次唤起都注册会堆积监听器。
+                        let app_for_event = app.clone();
+                        w.on_window_event(move |event| {
+                            if !matches!(
+                                event,
+                                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)
+                            ) {
+                                return;
+                            }
+                            if let Some(win) = app_for_event.get_webview_window(WINDOW_LABEL) {
+                                remember(&win);
+                            }
+                        });
+                        w
+                    }
                     Err(e) => {
                         tracing::error!(target: "remote::quickpanel", "浮窗创建失败：{e}");
                         return;
@@ -242,6 +323,7 @@ pub fn hide(app: &AppHandle) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         if let Some(w) = app.get_webview_window(WINDOW_LABEL) {
+            remember(&w);
             let _ = w.hide();
         }
         if let Some(main) = app.get_webview_window("main") {
@@ -279,5 +361,34 @@ mod tests {
         cfg.tabs[0].items.push(QpItem::default());
         validate(&mut cfg).unwrap();
         assert!(cfg.tabs[0].items.is_empty());
+    }
+
+    #[test]
+    fn geom_rejects_implausible_values() {
+        let ok = Geom {
+            x: 100.0,
+            y: 50.0,
+            w: 380.0,
+            h: 520.0,
+        };
+        assert!(ok.plausible());
+        assert!(!Geom {
+            x: f64::NAN,
+            y: 0.0,
+            w: 380.0,
+            h: 520.0
+        }
+        .plausible());
+        assert!(!Geom {
+            x: 0.0,
+            y: 0.0,
+            w: 10.0,
+            h: 520.0
+        }
+        .plausible());
+        // 序列化往返：形状坏了 load_geom 会当没有记忆处理，不会崩。
+        let raw = serde_json::to_string(&ok).unwrap();
+        assert_eq!(serde_json::from_str::<Geom>(&raw).unwrap(), ok);
+        assert!(serde_json::from_str::<Geom>("{\"x\":1}").is_err());
     }
 }

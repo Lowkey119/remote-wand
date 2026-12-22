@@ -7,6 +7,7 @@
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 - 2026-12-05 补记：**S17 已落地**——独占优先（先过输入监控权限门）/共享回退（powermap 动态禁绑键）+ 未绑键 kVK/系统键回注 + RepeatGate 连发 + 被占说破。本机 BLE 遥控器 seize 报 0xE00002C1 privilege violation，实际走共享主路；真机手感/连发/电源键仍待用户按一次确认。语音键在 S12 前无原生等价，独占下不动作并日志说破。
 - 2026-12-22 补记（**mygoal 口径：每切片仅本地提交，计划完成后统一提交推送**）：收敛了 12-09 遗留的 S21/S22/S23/S12 主体代码（`e5828b1`，门禁全绿，未推）；补齐 S21「可搜索动作列表弹层」（`KeyMapPanel.tsx` 槽位搜索按钮 + portal 弹层 + Enter 绑首条 + 自定义动作入口，impeccable detect 零告警，门禁全绿）。S16 因本机缺 `~/myllm/herdr`、`~/myllm/t3code` 源码标 `blocked` 沉底。
+- 2026-12-22 补记二：**S22 已落地**（`41efd0e`，本地未推）——设置态/运行态切换 + Esc 退出、槽位冲突纪律（占用/同宏/同快捷键红闪 900ms，前端预检 + `mapping::find_conflict` 落盘整份拒绝，新增回归测试）；混合协议下「直存动作自动迁移」无对象可迁，已在计划文档就地标注口径。S23 进行中：浮窗位置尺寸记忆 + 全局快捷键 Alt+Shift+P 唤起（口径对齐 llm-switch promptfloat 默认值）。
 
 ## 已落地
 

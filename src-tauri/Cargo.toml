@@ -13,6 +13,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+# 快速面板的全局快捷键唤起（S23）：口径对齐 llm-switch promptfloat 的 Alt+Shift+P 默认值。
+tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
