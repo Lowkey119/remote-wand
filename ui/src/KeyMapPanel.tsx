@@ -3,7 +3,8 @@
 // 键卡按实物左右列排，与图上的热点一一对应：实时按键点亮对应圆圈，
 // 选中/悬停键卡与热点互相牵引，连线把两者的关系画出来（已绑槽常显虚线，
 // 悬停/选中走高亮实线）。动作仍然只在下方编辑器里改，不在图上造假入口。
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDown,
   ArrowLeft,
@@ -17,10 +18,12 @@ import {
   Mic,
   Plus,
   Power,
+  Search,
   Tv,
 } from "lucide-react";
 import { ActionEditor } from "./ActionEditor";
 import { SLOTS, fmtAction, type Action, type KeyMap, type Slot } from "./action";
+import { fmtMacro, type Macro } from "./macros";
 import { RemoteImage } from "./RemoteImage";
 
 export type KeyInfo = { id: string; label: string };
@@ -69,8 +72,8 @@ export function KeyMapPanel({
   onSelect: (s: Sel) => void;
   onHover: (id: string | null) => void;
   onSlot: (key: string, slot: Slot, action: Action | null) => void;
-  /** 动作库清单：槽位上的宏引用要显示宏名。 */
-  macros?: { id: string; name: string }[];
+  /** 动作库清单：槽位上的宏引用要显示宏名，弹层里可模糊检索并一键绑定。 */
+  macros?: Macro[];
 }) {
   const nameOf = (id: string) => macros?.find((m) => m.id === id)?.name ?? id;
   const band = useRef<HTMLDivElement>(null);
@@ -192,6 +195,8 @@ export function KeyMapPanel({
                 if (el) cardRefs.current.set(k.id, el);
                 else cardRefs.current.delete(k.id);
               }}
+              onSlot={onSlot}
+              macroList={macros ?? []}
               nameOf={nameOf}
             />
           ))}
@@ -229,6 +234,8 @@ export function KeyMapPanel({
                 if (el) cardRefs.current.set(k.id, el);
                 else cardRefs.current.delete(k.id);
               }}
+              onSlot={onSlot}
+              macroList={macros ?? []}
               nameOf={nameOf}
             />
           ))}
@@ -262,6 +269,8 @@ function KeyCard({
   onSelect,
   onHover,
   regCard,
+  onSlot,
+  macroList,
   nameOf,
 }: {
   k: KeyInfo;
@@ -271,10 +280,53 @@ function KeyCard({
   onSelect: (s: Sel) => void;
   onHover: (id: string | null) => void;
   regCard: (el: HTMLDivElement | null) => void;
+  onSlot: (key: string, slot: Slot, action: Action | null) => void;
+  macroList: Macro[];
   nameOf: (id: string) => string;
 }) {
   const Icon = iconOf(k.id);
   const slots = map[k.id] ?? {};
+  // 动作库弹层 portal 到 body：键列是层叠上下文，内联浮层会被实物图盖住。
+  const [picker, setPicker] = useState<{ slot: Slot; x: number; y: number } | null>(null);
+  const [q, setQ] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const kw = q.trim().toLowerCase();
+  const hits = useMemo(
+    () =>
+      kw
+        ? macroList.filter(
+            (m) => m.name.toLowerCase().includes(kw) || fmtMacro(m).toLowerCase().includes(kw),
+          )
+        : macroList,
+    [macroList, kw],
+  );
+  const close = useCallback(() => setPicker(null), []);
+  useEffect(() => {
+    if (!picker) return;
+    searchRef.current?.focus();
+    const onDown = (e: MouseEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.closest("[data-macro-picker]") || el.closest("[data-macro-trigger]")) return;
+      close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [picker, close]);
+
+  const bind = (id: string) => {
+    if (!picker) return;
+    onSlot(k.id, picker.slot, { kind: "macro", id });
+    onSelect(null);
+    close();
+  };
+
   return (
     <div
       ref={regCard}
@@ -293,11 +345,8 @@ function KeyCard({
           const action = slots[s.id];
           const active = sel?.key === k.id && sel.slot === s.id;
           return (
-            <button
+            <div
               key={s.id}
-              onClick={() => onSelect({ key: k.id, slot: s.id })}
-              aria-pressed={active}
-              title={action ? fmtAction(action, nameOf) : `未绑定 · ${s.label}`}
               className={`min-w-0 rounded-[6px] border px-1.5 py-1 text-left transition-colors ${
                 active
                   ? "border-accent bg-surface ring-1 ring-accent"
@@ -306,12 +355,95 @@ function KeyCard({
                     : "border-transparent text-faint hover:bg-raised"
               }`}
             >
-              <span className="block text-[10px] text-faint">{s.label}</span>
-              <span className="block truncate text-[11px] text-ink">{action ? fmtAction(action, nameOf) : "—"}</span>
-            </button>
+              <div className="flex items-center justify-between gap-0.5">
+                <span className="text-[10px] text-faint">{s.label}</span>
+                <button
+                  type="button"
+                  data-macro-trigger
+                  aria-label={`从动作库选择 · ${k.label} ${s.label}`}
+                  title="从动作库选择"
+                  onClick={(e) => {
+                    if (picker?.slot === s.id) return close();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setQ("");
+                    setPicker({
+                      slot: s.id,
+                      x: Math.max(8, Math.min(r.left, window.innerWidth - 308)),
+                      y: Math.max(8, Math.min(r.bottom + 6, window.innerHeight - 280)),
+                    });
+                  }}
+                  className="rounded px-0.5 text-faint hover:bg-canvas hover:text-ink"
+                >
+                  <Search className="h-3 w-3" aria-hidden />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelect({ key: k.id, slot: s.id })}
+                aria-pressed={active}
+                title={action ? fmtAction(action, nameOf) : `未绑定 · ${s.label}`}
+                className="block w-full truncate text-left text-[11px] text-ink"
+              >
+                {action ? fmtAction(action, nameOf) : "—"}
+              </button>
+            </div>
           );
         })}
       </div>
+      {picker &&
+        createPortal(
+          <div
+            data-macro-picker
+            style={{ left: picker.x, top: picker.y }}
+            className="fixed z-50 w-[300px] rounded-[8px] border border-line bg-surface p-2 shadow-lg"
+          >
+            <label className="relative mb-1.5 block">
+              <Search
+                className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint"
+                aria-hidden
+              />
+              <input
+                ref={searchRef}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter" && hits[0]) bind(hits[0].id);
+                }}
+                placeholder="搜动作名或步骤…"
+                aria-label="搜索动作库"
+                className="w-full rounded-[6px] border border-line bg-canvas py-1 pl-7 pr-2 text-[12px] text-ink focus:border-accent"
+              />
+            </label>
+            <ul className="max-h-44 overflow-y-auto">
+              {hits.map((m) => (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() => bind(m.id)}
+                    className="flex w-full items-baseline gap-2 border-b border-line px-1.5 py-1.5 text-left last:border-b-0 hover:bg-raised"
+                  >
+                    <span className="shrink-0 text-[12px] text-ink">{m.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-[10px] text-faint">{fmtMacro(m)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {hits.length === 0 && <p className="px-1.5 py-2 text-[12px] text-faint">没有匹配的动作</p>}
+            <button
+              type="button"
+              onClick={() => {
+                const slot = picker.slot;
+                close();
+                onSelect({ key: k.id, slot });
+              }}
+              className="mt-1.5 w-full rounded-[6px] border border-line px-2 py-1 text-[11px] text-muted hover:bg-raised"
+            >
+              自定义动作…
+            </button>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
