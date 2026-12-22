@@ -9,6 +9,8 @@
 - 2026-12-22 补记（**mygoal 口径：每切片仅本地提交，计划完成后统一提交推送**）：收敛了 12-09 遗留的 S21/S22/S23/S12 主体代码（`e5828b1`，门禁全绿，未推）；补齐 S21「可搜索动作列表弹层」（`KeyMapPanel.tsx` 槽位搜索按钮 + portal 弹层 + Enter 绑首条 + 自定义动作入口，impeccable detect 零告警，门禁全绿）。S16 因本机缺 `~/myllm/herdr`、`~/myllm/t3code` 源码标 `blocked` 沉底。
 - 2026-12-22 补记二：**S22 已落地**（`41efd0e`，本地未推）——设置态/运行态切换 + Esc 退出、槽位冲突纪律（占用/同宏/同快捷键红闪 900ms，前端预检 + `mapping::find_conflict` 落盘整份拒绝，新增回归测试）；混合协议下「直存动作自动迁移」无对象可迁，已在计划文档就地标注口径。S23 进行中：浮窗位置尺寸记忆 + 全局快捷键 Alt+Shift+P 唤起（口径对齐 llm-switch promptfloat 默认值）。
 - 2026-12-22 补记三：**S23 已落地**（`bfc106d` + `ee3b200`，本地未推）——位置尺寸记忆、Alt+Shift+P 全局唤起（注册失败只 warn 不挡启动）、贴边圆钮（collapse/expand，`plausible()` 保记忆几何不被 44×44 污染）、`set_visible` 四态收口；「面板专用键位表」按本仓单表架构适配为运行期八键接管（计划文档已标注）。**S12 转 `blocked`（Q7）**：路1 已落地待真机复核，路2 需引 `cpal`（BlackHole 2ch 本机已装）、ATVV/mSBC 与 Q6 HID-only 口径冲突、路3 上游退役——等用户拍板再动依赖。队列同步清掉两条过期 skipped 行（S12/S16 旧「未拍板」记录已被 12-05 拍板取代）。**至此可自主推进的切片全部落地，剩余全是待拍板/缺料项：S16（缺 herdr/t3code 源码）、S12（Q7）、S3b（Q4）、S14/S15（Q5）、Q2（orca 指哪个）。按口径不推送，等拍板收口后统一提交推送。**
+- 2026-12-22 用户拍板五条（Q2/Q4/Q5/Q7 全收口，详见 `docs/plans/待用户确认.md` 尾部）：①**完整对齐 llm-switch code**（Q7=C：引 `btleplug + tokio + cpal`，ATVV/mSBC/路2/电量一起落，S3b 复活）②S16 暂不管 t3 表 ③orca 不管（S11 维持 orca-agent 现状）④先做 macOS（S14/S15 无限期搁置）⑤**真机复核留到最后**统一做。据此队列重排：S24（BLE 地基）/S25（语音全量对齐）/S26（预置表缩范围：herdr+ghostty）。
+- 2026-12-22 补记四：**S24 已落地**（`27c92bc`，v0.1.26，本地未推）——`remote/ble`（macOS btleplug + 非 macOS stub）：扫描白名单、连接读 DIS 型号、绑定落 `ble-bind.json`、电量 60s 轮询（>100 坏值弃、每台一把 GATT 锁、连着不再广播走 `retrieve_peripherals`）、`remote://ble` 事件；Info.plist 补 `NSBluetoothAlwaysUsageDescription`；设备页加电量/绑定行与扫描/连接/断开入口。Q4（电量）随之落地。**真机复核清单（拍板⑤，收尾统一做）**：S17 回注手感/连发/电源键、S23 焦点归还/圆钮外观、S12 路1 端到端、S24 扫描/绑定/电量读数、S25 语音三路（落地后补）。
 
 ## 已落地
 
