@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -21,7 +21,7 @@ import { QuickPanelBoard } from "./QuickPanelBoard";
 import { VoiceDock } from "./VoiceDock";
 import type { Macro } from "./macros";
 import { useKeyFlash } from "./useKeyFlash";
-import { boundCount, parseMap, serializeMap, setSlot } from "./action";
+import { SLOTS, boundCount, parseMap, serializeMap, setSlot, type Action, type Slot } from "./action";
 
 type Status = {
   state: "scanning" | "connected" | "blocked";
@@ -77,6 +77,11 @@ export default function App() {
   const [table, setTable] = useState<string | null>(null);
   const [view, setView] = useState<"form" | "json">("form");
   const [sel, setSel] = useState<Sel>(null);
+  const [edit, setEdit] = useState(true);
+  const editRef = useRef(edit);
+  editRef.current = edit;
+  const [flash, setFlash] = useState<string | null>(null);
+  const flashTimer = useRef(0);
   const [timing, setTiming] = useState<Timing | null>(null);
   const [schemes, setSchemes] = useState<Scheme[]>([]);
   const [schemeName, setSchemeName] = useState("");
@@ -85,8 +90,22 @@ export default function App() {
   const [notice, setNotice] = useState<Notice>(null);
   const [saving, setSaving] = useState(false);
   const { live, held, after } = useKeyFlash(
-    useCallback((id: string) => setSel({ key: id, slot: "click" }), []),
+    useCallback((id: string) => {
+      // 运行态只读展示：实体键只走高亮，不把编辑器拽出来。
+      if (editRef.current) setSel({ key: id, slot: "click" });
+    }, []),
   );
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && editRef.current) {
+        setEdit(false);
+        setSel(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
   const parsed = useMemo(() => parseMap(raw), [raw]);
   const dirty = mapping !== null && raw !== mapping.raw;
@@ -156,6 +175,50 @@ export default function App() {
 
   /* ── 映射表：表单与 JSON 两个视图共用同一份草稿 ────────────────── */
   const commit = useCallback((next: ReturnType<typeof parseMap>["map"]) => setRaw(serializeMap(next)), []);
+
+  // 槽位冲突预检（S22）：占用/同宏/同快捷键撞了就红闪 900ms 拒绝，后端整份再兜底。
+  const blinkSlot = useCallback((at: string) => {
+    setFlash(at);
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlash(null), 900);
+  }, []);
+  const setSlotAction = useCallback(
+    (key: string, slot: Slot, action: Action | null) => {
+      const map = parsed.map;
+      const at = `${key}:${slot}`;
+      if (action) {
+        if (map[key]?.[slot]) {
+          blinkSlot(at);
+          setNotice({ kind: "bad", text: "这个槽已绑了动作，先清掉再绑" });
+          return;
+        }
+        for (const [kid, slots] of Object.entries(map)) {
+          for (const s of SLOTS) {
+            const v = slots[s.id];
+            if (!v) continue;
+            const hit =
+              (action.kind === "macro" && v.kind === "macro" && v.id === action.id) ||
+              (action.kind === "shortcut" &&
+                v.kind === "shortcut" &&
+                v.key === action.key &&
+                v.mods === action.mods);
+            if (hit) {
+              blinkSlot(at);
+              const what =
+                action.kind === "macro"
+                  ? `动作「${macros.find((m) => m.id === action.id)?.name ?? action.id}」`
+                  : "同一快捷键";
+              const keyLabel = keyInfos.find((k) => k.id === kid)?.label ?? kid;
+              setNotice({ kind: "bad", text: `${what}已绑在 ${keyLabel}·${s.label}，先解开再绑` });
+              return;
+            }
+          }
+        }
+      }
+      commit(setSlot(map, key, slot, action));
+    },
+    [parsed.map, commit, blinkSlot, macros, keyInfos],
+  );
 
   const save = useCallback(async () => {
     if (parsed.error) {
@@ -341,7 +404,13 @@ export default function App() {
                   hover={hover}
                   onSelect={setSel}
                   onHover={setHover}
-                  onSlot={(key, slot, action) => commit(setSlot(parsed.map, key, slot, action))}
+                  onSlot={setSlotAction}
+                  edit={edit}
+                  onToggleEdit={() => {
+                    if (edit) setSel(null);
+                    setEdit((v) => !v);
+                  }}
+                  flashSlot={flash}
                   macros={macros}
                 />
               )

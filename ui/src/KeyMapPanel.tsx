@@ -60,6 +60,9 @@ export function KeyMapPanel({
   onSelect,
   onHover,
   onSlot,
+  edit,
+  onToggleEdit,
+  flashSlot,
   macros,
 }: {
   keys: KeyInfo[];
@@ -72,6 +75,11 @@ export function KeyMapPanel({
   onSelect: (s: Sel) => void;
   onHover: (id: string | null) => void;
   onSlot: (key: string, slot: Slot, action: Action | null) => void;
+  /** 设置态可编槽，运行态只读展示（Esc 也可退出设置态）。 */
+  edit: boolean;
+  onToggleEdit: () => void;
+  /** 冲突红闪槽 `key:slot`，900ms 后由上层清除。 */
+  flashSlot: string | null;
   /** 动作库清单：槽位上的宏引用要显示宏名，弹层里可模糊检索并一键绑定。 */
   macros?: Macro[];
 }) {
@@ -160,6 +168,21 @@ export function KeyMapPanel({
 
   return (
     <div>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <span className="text-[12px] text-muted">
+          {edit ? "设置态：点槽改动作，Esc 退出" : "运行态：只跟手高亮，不编辑"}
+        </span>
+        <button
+          type="button"
+          onClick={onToggleEdit}
+          aria-pressed={edit}
+          className={`rounded-[6px] border px-2.5 py-1 text-[12px] transition-colors ${
+            edit ? "border-accent bg-surface text-ink" : "border-line text-muted hover:bg-raised"
+          }`}
+        >
+          {edit ? "设置态 · 切运行态" : "运行态 · 切设置态"}
+        </button>
+      </div>
       <div
         ref={canvasRef}
         className="relative grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_200px_minmax(0,1fr)]"
@@ -196,6 +219,8 @@ export function KeyMapPanel({
                 else cardRefs.current.delete(k.id);
               }}
               onSlot={onSlot}
+              edit={edit}
+              flashSlot={flashSlot}
               macroList={macros ?? []}
               nameOf={nameOf}
             />
@@ -210,7 +235,7 @@ export function KeyMapPanel({
             live={live}
             held={held}
             after={after}
-            onSelect={(id) => onSelect({ key: id, slot: "click" })}
+            onSelect={edit ? (id) => onSelect({ key: id, slot: "click" }) : () => {}}
             onHover={onHover}
             regHot={(id, el) => {
               if (el) hotRefs.current.set(id, el);
@@ -235,6 +260,8 @@ export function KeyMapPanel({
                 else cardRefs.current.delete(k.id);
               }}
               onSlot={onSlot}
+              edit={edit}
+              flashSlot={flashSlot}
               macroList={macros ?? []}
               nameOf={nameOf}
             />
@@ -243,7 +270,7 @@ export function KeyMapPanel({
       </div>
 
       <div ref={band} className="mt-4 rounded-[8px] border border-line bg-surface p-3">
-        {sel ? (
+        {sel && edit ? (
           <ActionEditor
             head={selLabel}
             value={selAction}
@@ -253,7 +280,9 @@ export function KeyMapPanel({
           />
         ) : (
           <p className="text-[12px] text-muted">
-            点左边或右边的槽位格（或直接点遥控器上的键）选一个槽，这里就能编它的动作。
+            {edit
+              ? "点左边或右边的槽位格（或直接点遥控器上的键）选一个槽，这里就能编它的动作。"
+              : "运行态只读；点上方「运行态 · 切设置态」即可编辑动作。"}
           </p>
         )}
       </div>
@@ -270,6 +299,8 @@ function KeyCard({
   onHover,
   regCard,
   onSlot,
+  edit,
+  flashSlot,
   macroList,
   nameOf,
 }: {
@@ -281,6 +312,8 @@ function KeyCard({
   onHover: (id: string | null) => void;
   regCard: (el: HTMLDivElement | null) => void;
   onSlot: (key: string, slot: Slot, action: Action | null) => void;
+  edit: boolean;
+  flashSlot: string | null;
   macroList: Macro[];
   nameOf: (id: string) => string;
 }) {
@@ -344,15 +377,19 @@ function KeyCard({
         {SLOTS.map((s) => {
           const action = slots[s.id];
           const active = sel?.key === k.id && sel.slot === s.id;
+          // 冲突红闪：占用/撞宏/撞快捷键时整格变红 900ms（S22 冲突纪律）。
+          const flashing = flashSlot === `${k.id}:${s.id}`;
           return (
             <div
               key={s.id}
               className={`min-w-0 rounded-[6px] border px-1.5 py-1 text-left transition-colors ${
-                active
-                  ? "border-accent bg-surface ring-1 ring-accent"
-                  : action
-                    ? "border-line bg-surface hover:bg-raised"
-                    : "border-transparent text-faint hover:bg-raised"
+                flashing
+                  ? "border-bad bg-surface ring-1 ring-bad"
+                  : active
+                    ? "border-accent bg-surface ring-1 ring-accent"
+                    : action
+                      ? "border-line bg-surface hover:bg-raised"
+                      : "border-transparent text-faint hover:bg-raised"
               }`}
             >
               <div className="flex items-center justify-between gap-0.5">
@@ -360,6 +397,7 @@ function KeyCard({
                 <button
                   type="button"
                   data-macro-trigger
+                  disabled={!edit}
                   aria-label={`从动作库选择 · ${k.label} ${s.label}`}
                   title="从动作库选择"
                   onClick={(e) => {
@@ -379,10 +417,11 @@ function KeyCard({
               </div>
               <button
                 type="button"
+                disabled={!edit}
                 onClick={() => onSelect({ key: k.id, slot: s.id })}
                 aria-pressed={active}
                 title={action ? fmtAction(action, nameOf) : `未绑定 · ${s.label}`}
-                className="block w-full truncate text-left text-[11px] text-ink"
+                className="block w-full truncate text-left text-[11px] text-ink disabled:cursor-default"
               >
                 {action ? fmtAction(action, nameOf) : "—"}
               </button>

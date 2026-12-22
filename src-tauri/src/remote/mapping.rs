@@ -266,9 +266,45 @@ pub(crate) fn atomic_write(path: &std::path::Path, raw: &str) -> Result<(), Stri
     Ok(())
 }
 
+/// 槽位冲突兜底（S22）：同一条宏或同一快捷键不许占两个槽，与前端预检同口径。
+/// 文本/命令/小灶这类非唯一动作允许重复绑定。
+pub fn find_conflict(map: &KeyMap) -> Option<String> {
+    let mut macros: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    let mut shortcuts: std::collections::HashMap<(u16, u8), String> =
+        std::collections::HashMap::new();
+    for (kid, slots) in map {
+        for (label, action) in [
+            ("单击", &slots.click),
+            ("双击", &slots.double),
+            ("长按", &slots.long),
+        ] {
+            match action {
+                Some(crate::remote::actions::Action::Macro { id }) => {
+                    if let Some(prev) = macros.insert(id.as_str(), format!("{}·{label}", kid.id()))
+                    {
+                        return Some(format!("动作「{id}」已绑在 {prev}，先解开再绑"));
+                    }
+                }
+                Some(crate::remote::actions::Action::Shortcut { key, mods }) => {
+                    if let Some(prev) =
+                        shortcuts.insert((*key, *mods), format!("{}·{label}", kid.id()))
+                    {
+                        return Some(format!("同一快捷键已绑在 {prev}，不能重复绑定"));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 /// 校验并落盘到指定路径（默认表与专属表同一套写法）。
 pub fn save_at(path: std::path::PathBuf, raw: &str) -> Result<KeyMap, String> {
     let map: KeyMap = serde_json::from_str(raw).map_err(|e| format!("映射表格式不对：{e}"))?;
+    if let Some(err) = find_conflict(&map) {
+        return Err(err);
+    }
     atomic_write(&path, raw)?;
     tracing::info!(target: "remote::mapping", path = %path.display(), keys = map.len(), "映射表已保存并热加载");
     Ok(map)
@@ -635,5 +671,28 @@ mod tests {
             })
         );
         assert_eq!(lookup(&map, RemoteButton::Ok, Gesture::Double), None);
+    }
+
+    #[test]
+    fn duplicate_macro_or_shortcut_is_rejected() {
+        let dup_macro = r#"{"ok":{"click":{"kind":"macro","id":"m1"}},"up":{"double":{"kind":"macro","id":"m1"}}}"#;
+        assert!(find_conflict(&serde_json::from_str::<KeyMap>(dup_macro).unwrap()).is_some());
+        let dup_sc = r#"{"ok":{"click":{"kind":"shortcut","key":4,"mods":8}},"up":{"long":{"kind":"shortcut","key":4,"mods":8}}}"#;
+        assert!(find_conflict(&serde_json::from_str::<KeyMap>(dup_sc).unwrap()).is_some());
+        // 非唯一动作重复是合法配置
+        let ok = r#"{"ok":{"click":{"kind":"text","text":"hi"}},"up":{"click":{"kind":"text","text":"hi"}}}"#;
+        assert_eq!(
+            find_conflict(&serde_json::from_str::<KeyMap>(ok).unwrap()),
+            None
+        );
+
+        // 落盘兜底：冲突表整份拒绝，好表原样保留（后端最后一道闸）。
+        let dir = std::env::temp_dir().join(format!("rw-conflict-{}", std::process::id()));
+        let path = dir.join("mapping.json");
+        let good = r#"{"ok":{"click":{"kind":"text","text":"hi"}}}"#;
+        save_at(path.clone(), good).expect("无冲突表应落盘");
+        assert!(save_at(path.clone(), dup_macro).is_err());
+        assert_eq!(read_at(path.clone()).raw, good);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
