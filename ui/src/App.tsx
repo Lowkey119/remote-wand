@@ -37,6 +37,16 @@ type MappingFile = { raw: string; path: string; exists: boolean };
 type FrontTable = { front: string | null; bundle: string | null; table: string };
 type Timing = { doubleMs: number; longMs: number };
 type Scheme = { name: string; path: string; keys: number | null };
+/** BLE 身份与遥测（S24）：形状与后端 `remote::ble` 一一对应。 */
+type BleDevice = {
+  id: string;
+  name: string | null;
+  model: string | null;
+  connected: boolean;
+  profile: string | null;
+  supported: boolean;
+};
+type BleInfo = { bound: BleDevice | null; candidates: BleDevice[]; battery: number | null };
 type Notice = { kind: "ok" | "bad"; text: string } | null;
 
 const STATUS_TEXT: Record<Status["state"], string> = {
@@ -89,6 +99,8 @@ export default function App() {
   const [dockMode, setDockMode] = useState<"macros" | "panel">("macros");
   const [notice, setNotice] = useState<Notice>(null);
   const [saving, setSaving] = useState(false);
+  const [ble, setBle] = useState<BleInfo | null>(null);
+  const [scanning, setScanning] = useState(false);
   const { live, held, after } = useKeyFlash(
     useCallback((id: string) => {
       // 运行态只读展示：实体键只走高亮，不把编辑器拽出来。
@@ -150,6 +162,42 @@ export default function App() {
   const reloadMacros = useCallback(() => {
     invoke<Macro[]>("remote_macros_get").then(setMacros).catch(() => setMacros([]));
   }, []);
+  const reloadBle = useCallback(() => {
+    invoke<BleInfo>("remote_ble_info").then(setBle).catch(() => {});
+  }, []);
+
+  /* ── BLE 设备管理（S24）：扫描 → 绑定 → 断开；电量/型号靠 remote://ble 事件刷新 ── */
+  const scanBle = useCallback(() => {
+    setScanning(true);
+    invoke<BleDevice[]>("remote_scan")
+      .then(reloadBle)
+      .catch((e) => setNotice({ kind: "bad", text: `扫描失败：${e}` }))
+      .finally(() => setScanning(false));
+  }, [reloadBle]);
+  const connectBle = useCallback(
+    (id: string) => {
+      invoke<BleDevice>("remote_connect", { id })
+        .then((d) => {
+          setNotice({
+            kind: "ok",
+            text: `已绑定${d.model ? ` ${d.model}` : ""}${d.name ? `（${d.name}）` : ""}，型号与电量随后自动刷新`,
+          });
+          return reloadBle();
+        })
+        .catch((e) => setNotice({ kind: "bad", text: `连接失败：${e}` }));
+    },
+    [reloadBle],
+  );
+  const disconnectBle = useCallback(() => {
+    const id = ble?.bound?.id;
+    if (!id) return;
+    invoke("remote_disconnect", { id })
+      .then(() => {
+        setNotice({ kind: "ok", text: "已断开并解绑；按遥控器电源键可重新连接" });
+        return reloadBle();
+      })
+      .catch((e) => setNotice({ kind: "bad", text: `断开失败：${e}` }));
+  }, [ble, reloadBle]);
 
   useEffect(() => {
     invoke<Status>("remote_status").then(setStatus).catch(() => {});
@@ -160,12 +208,14 @@ export default function App() {
     reloadPerms();
     reloadSchemes();
     reloadMacros();
-  }, [loadTable, reloadPerms, reloadSchemes, reloadMacros]);
+    reloadBle();
+  }, [loadTable, reloadPerms, reloadSchemes, reloadMacros, reloadBle]);
 
   useEffect(() => {
     const stop = [
       listen<Status>("remote://status", (e) => setStatus(e.payload)),
       listen<FrontTable>("remote://front", (e) => setFront(e.payload)),
+      listen<BleInfo>("remote://ble", (e) => setBle(e.payload)),
       listen<KeyEdge>("remote://key", (e) => {
         setEdges((prev) => [e.payload, ...prev].slice(0, MAX_KEYS));
       }),
@@ -581,6 +631,18 @@ export default function App() {
                 <Row k="型号" v={status?.display ?? "—"} />
                 <Row k="档案" v={status?.profile ?? "—"} />
                 <Row
+                  k="电量"
+                  v={ble?.battery != null ? `${ble.battery}%` : ble?.bound ? "未读到" : "—"}
+                />
+                <Row
+                  k="BLE 绑定"
+                  v={
+                    ble?.bound
+                      ? `${ble.bound.profile ?? "未知档案"}${ble.bound.model ? ` · ${ble.bound.model}` : ""} · ${ble.bound.connected ? "已连接" : "未连接"}`
+                      : "未绑定"
+                  }
+                />
+                <Row
                   k="占用方式"
                   v={
                     status?.mode === "exclusive"
@@ -592,6 +654,51 @@ export default function App() {
                 />
                 <Row k="接管键数" v={`${boundCount(parsed.map)} 个槽`} />
               </dl>
+              <div className="mt-3 rounded-[6px] border border-line bg-surface px-3 py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[12px] text-muted">BLE 身份与电量（扫描需要系统蓝牙授权）</span>
+                  <Button onClick={scanBle} disabled={scanning}>
+                    {scanning ? "扫描中…" : "扫描遥控器"}
+                  </Button>
+                </div>
+                {ble && ble.candidates.length > 0 && (
+                  <ul className="mt-2 space-y-1">
+                    {ble.candidates.map((c) => (
+                      <li key={c.id} className="flex items-center gap-2 text-[12px]">
+                        <span className="min-w-0 flex-1 truncate">
+                          {c.name ?? c.id.slice(0, 8)}
+                          {c.model ? ` · ${c.model}` : ""}
+                        </span>
+                        {!c.supported && (
+                          <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-[10px] text-warn">未验证</span>
+                        )}
+                        {c.connected ? (
+                          <span className="shrink-0 text-ok">已连接</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => connectBle(c.id)}
+                            className="shrink-0 rounded border border-line px-2 py-0.5 hover:bg-raised"
+                          >
+                            连接并绑定
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {ble?.bound && (
+                  <div className="mt-2 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={disconnectBle}
+                      className="rounded border border-line px-2 py-0.5 text-[12px] text-muted hover:bg-raised hover:text-ink"
+                    >
+                      断开并解绑
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="mt-4 flex items-center justify-between gap-3 rounded-[6px] border border-line bg-surface px-3 py-2">
                 <span className="flex items-center gap-2 text-[12px]">
                   <MousePointer2 className="h-3.5 w-3.5 text-muted" aria-hidden />

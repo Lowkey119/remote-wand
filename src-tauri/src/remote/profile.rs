@@ -11,6 +11,22 @@ pub enum ReportFormat {
     KeyboardLe16 { report_id: u8 },
 }
 
+/// 型号判定源（S24 对齐 llm-switch 口径）：档案声明 DIS `0x2A24` 才去读型号
+/// （小米 2 报 `RC001`、2 Pro 报 `RC003`，llm-switch 真机实测）；
+/// 没声明的档案读不到才是诚实的——返回 None，不猜。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelSource {
+    Dis2A24,
+}
+
+/// 标准 BLE 服务/特征 16-bit UUID（S24）：设备信息（DIS）与电池服务。
+pub const DIS_SERVICE: u16 = 0x180A;
+pub const DIS_MODEL: u16 = 0x2A24;
+pub const BATTERY_SERVICE: u16 = 0x180F;
+pub const BATTERY_LEVEL: u16 = 0x2A19;
+/// 电量合法性上限：0x2A19 是 uint8 百分比，>100 是坏值，宁缺毋滥（llm-switch 口径）。
+pub const BATTERY_MAX: u8 = 100;
+
 #[derive(Debug)]
 pub struct DeviceProfile {
     /// 稳定 id，进持久化与 IPC。
@@ -28,6 +44,8 @@ pub struct DeviceProfile {
     pub seize: SeizePolicy,
     /// 共享回退前是否必须先落设备级按键改写表（powermap，失败关闭）。
     pub power_map: bool,
+    /// 型号判定源；None = 该档案不读 DIS 型号。
+    pub model_source: Option<ModelSource>,
 }
 
 /// 抢占策略。鼠标类档案必须 `SharedOnly`——抢走光标等于废了用户的鼠标。
@@ -101,6 +119,7 @@ static XIAOMI_RC00X: DeviceProfile = DeviceProfile {
     keys: XIAOMI_RC00X_KEYS,
     seize: SeizePolicy::ExclusiveFirst,
     power_map: true,
+    model_source: Some(ModelSource::Dis2A24),
 };
 
 static XIAOMI_GEN1: DeviceProfile = DeviceProfile {
@@ -112,6 +131,7 @@ static XIAOMI_GEN1: DeviceProfile = DeviceProfile {
     keys: XIAOMI_GEN1_KEYS,
     seize: SeizePolicy::ExclusiveFirst,
     power_map: true,
+    model_source: Some(ModelSource::Dis2A24),
 };
 
 /// 全部已知档案（顺序即页面候选的稳定排序依据）。
@@ -133,6 +153,30 @@ pub fn by_pnp(vid: u16, pid: u16, product: Option<&str>) -> Option<&'static Devi
                 .into_iter()
                 .find(|p| p.names.iter().any(|n| name.contains(n)))
         }
+    }
+}
+
+/// 按广播名认领档案（S24 BLE 扫描用）：大小写不敏感的**包含**匹配，
+/// 与 `by_pnp` 的名字细分同口径。PROFILES 顺序即优先级——2 代的白名单名
+/// 是 1 代名字的超集，1 代排后面保证「小米蓝牙遥控器2」先命中 2 代档案。
+pub fn by_name(name: Option<&str>) -> Option<&'static DeviceProfile> {
+    let n = name?.to_lowercase();
+    PROFILES
+        .iter()
+        .copied()
+        .find(|p| p.names.iter().any(|x| n.contains(x)))
+}
+
+/// 按稳定 id 取档案（绑定记录里存的就是这个 id）。
+pub fn by_id(id: &str) -> Option<&'static DeviceProfile> {
+    PROFILES.iter().copied().find(|p| p.id == id)
+}
+
+impl DeviceProfile {
+    /// 本仓是否可用：键表非空即落地；未真机验证的档案页面挂「未验证」徽标
+    /// （llm-switch 口径：字段缺失一律照实，不拿别的档案冒充）。
+    pub fn supported(&self) -> bool {
+        !self.keys.is_empty()
     }
 }
 
@@ -174,5 +218,37 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), n);
+    }
+
+    #[test]
+    fn name_and_id_claims_follow_profile_order() {
+        // 2 代广播名是 1 代名字的超集：PROFILES 顺序（RC00X 在前）保证先命中 2 代。
+        assert_eq!(
+            by_name(Some("小米蓝牙遥控器2 Pro")).map(|p| p.id),
+            Some("xiaomi_rc00x")
+        );
+        assert_eq!(
+            by_name(Some("XIAOMI BLUETOOTH REMOTE 2")).map(|p| p.id),
+            Some("xiaomi_rc00x")
+        );
+        assert_eq!(
+            by_name(Some("小米蓝牙遥控器")).map(|p| p.id),
+            Some("xiaomi_gen1")
+        );
+        assert!(by_name(Some("MX Master 3S")).is_none());
+        assert!(by_name(None).is_none());
+        assert_eq!(
+            by_id("xiaomi_gen1").map(|p| p.display),
+            Some("小米蓝牙遥控器 1 代")
+        );
+        assert!(by_id("nope").is_none());
+    }
+
+    #[test]
+    fn xiaomi_profiles_declare_dis_model_and_support() {
+        for p in PROFILES {
+            assert_eq!(p.model_source, Some(ModelSource::Dis2A24));
+            assert!(p.supported(), "{} 键表为空?", p.id);
+        }
     }
 }

@@ -6,5 +6,7 @@
 	<string>按住遥控器语音键时录制语音，交给系统转写成文字。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>把按住语音键时录到的语音转成文字，注入当前输入框。</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>扫描并连接小米蓝牙遥控器，读取型号与电量，并为语音输入提供通道。</string>
 </dict>
 </plist>

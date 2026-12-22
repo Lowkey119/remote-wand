@@ -295,6 +295,37 @@ fn remote_voice_release(state: tauri::State<'_, std::sync::Arc<remote::voice::Vo
     state.release();
 }
 
+/* ── BLE 身份与遥测（S24，Q7=C 全量对齐）：型号/电量/绑定；按键主路仍走 hid。 ── */
+#[tauri::command]
+fn remote_ble_info(
+    state: tauri::State<'_, std::sync::Arc<remote::ble::BleSession>>,
+) -> remote::ble::BleInfo {
+    state.info()
+}
+
+#[tauri::command]
+async fn remote_scan(
+    state: tauri::State<'_, std::sync::Arc<remote::ble::BleSession>>,
+) -> Result<Vec<remote::ble::RemoteDevice>, String> {
+    state.scan().await
+}
+
+#[tauri::command]
+async fn remote_connect(
+    id: String,
+    state: tauri::State<'_, std::sync::Arc<remote::ble::BleSession>>,
+) -> Result<remote::ble::RemoteDevice, String> {
+    state.connect(&id).await
+}
+
+#[tauri::command]
+async fn remote_disconnect(
+    id: String,
+    state: tauri::State<'_, std::sync::Arc<remote::ble::BleSession>>,
+) -> Result<(), String> {
+    state.disconnect(&id).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -316,6 +347,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(RemoteState::startup())
         .manage(std::sync::Arc::new(remote::voice::VoiceChannel::new()))
+        .manage(std::sync::Arc::new(remote::ble::BleSession::new()))
         .invoke_handler(tauri::generate_handler![
             ping,
             remote_status,
@@ -348,11 +380,18 @@ pub fn run() {
             remote_voice_set,
             remote_voice_press,
             remote_voice_release,
+            remote_ble_info,
+            remote_scan,
+            remote_connect,
+            remote_disconnect,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             let state: RemoteState = (*handle.state::<RemoteState>()).clone();
             remote::hid::spawn(handle.clone(), state.clone());
+            // BLE 遥测轮询（S24）：macOS 首轮延迟 5s、之后 60s 一轮，探完推 remote://ble；
+            // 非 macOS 是 no-op stub。放在 front::watch 移走 handle 之前。
+            remote::ble::start_poll(&handle);
             // 前台一换就换表（计划必做 2）：先读一次当前前台，别让页面开局空白。
             state.apply_front(remote::front::frontmost(), Some(&handle));
             remote::front::watch(move |front| state.apply_front(front, Some(&handle)));
