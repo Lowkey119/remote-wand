@@ -246,6 +246,21 @@ impl FrameAccumulator {
     }
 }
 
+/// 三点平滑 `(a + 2b + c) >> 2`（首尾沿用原值，不引入边界毛刺）：
+/// 灌出口（转写管道/声卡）前统一过一遍，压 ADPCM 台阶噪声。
+pub fn smooth(pcm: &[i16]) -> Vec<i16> {
+    if pcm.len() < 3 {
+        return pcm.to_vec();
+    }
+    let mut out = Vec::with_capacity(pcm.len());
+    out.push(pcm[0]);
+    for w in pcm.windows(3) {
+        out.push(((i32::from(w[0]) + 2 * i32::from(w[1]) + i32::from(w[2])) >> 2) as i16);
+    }
+    out.push(pcm[pcm.len() - 1]);
+    out
+}
+
 /// 用户音量 `0…1000%`（1000% ≈ +20 dB），在输出出口统一缩放并削顶。
 /// 不作用在解码层——那是完整性度量的基准，动了指标就假了。
 pub fn apply_gain(pcm: &[i16], percent: u16) -> Vec<i16> {
@@ -470,6 +485,19 @@ mod tests {
         assert!(it.coverage().unwrap() > 100.0, "超收如实报");
         assert_eq!(it.frames, 2);
         assert_eq!(it.samples, 320);
+    }
+
+    #[test]
+    fn smooth_matches_three_point_formula() {
+        assert_eq!(smooth(&[]), Vec::<i16>::new());
+        assert_eq!(smooth(&[5, 9]), vec![5, 9], "不足 3 点原样");
+        let pcm = [100i16, 0, 200, 0, 100];
+        let got = smooth(&pcm);
+        assert_eq!(got.len(), pcm.len(), "长度不变");
+        assert_eq!(got[0], 100, "首点原值");
+        assert_eq!(got[4], 100, "尾点原值");
+        // windows(3) 逐点 (a+2b+c)>>2：w=[100,0,200]→75；w=[0,200,0]→(0+400+0)>>2=100；w=[200,0,100]→75
+        assert_eq!(&got[1..4], &[75, 100, 75]);
     }
 
     #[test]
