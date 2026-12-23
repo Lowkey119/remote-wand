@@ -35,7 +35,7 @@ pub struct BleInfo {
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::{start_poll, BleSession, EVENT_BLE};
+pub use macos::{start_poll, BleSession, TargetErr, VoiceTarget, EVENT_BLE};
 #[cfg(not(target_os = "macos"))]
 pub use stub::{start_poll, BleSession, EVENT_BLE};
 

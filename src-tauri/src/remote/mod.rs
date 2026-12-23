@@ -13,6 +13,11 @@ pub mod cli;
 pub mod front;
 pub mod herdr;
 pub mod hid;
+#[cfg(target_os = "macos")]
+pub mod ime;
+#[cfg(not(target_os = "macos"))]
+#[path = "ime_stub.rs"]
+pub mod ime;
 pub mod inject;
 pub mod keys;
 pub mod macros;

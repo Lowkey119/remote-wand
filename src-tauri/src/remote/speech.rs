@@ -3,13 +3,19 @@
 //! 口径与 llm-switch 的路 1 一致（只读参考）：端侧识别优先、partial 实时回显、
 //! 定稿文本回到调用方；识别器/麦克风授权分别等待并给可执行的错误文案。
 //! objc2 对象不是 Send，整场会话在专用线程里创建、跑完、收尾。
+//!
+//! S25b 补 [`run_piped`]：外部 PCM 管道（16 kHz i16 mono，ATVV 解码后的设备麦音频）。
+//! ATVV 机型用户对着遥控器说话，Mac 麦听不到，必须把设备音频直灌识别器
+//! （源仓 2026-11-21 拍板口径）。
 
 #![allow(unsafe_code)]
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::AnyThread;
-use objc2_avf_audio::{AVAudioEngine, AVAudioPCMBuffer, AVAudioTime};
+use objc2_avf_audio::{
+    AVAudioCommonFormat, AVAudioEngine, AVAudioFormat, AVAudioPCMBuffer, AVAudioTime,
+};
 use objc2_foundation::{NSError, NSLocale};
 use objc2_speech::{
     SFSpeechAudioBufferRecognitionRequest, SFSpeechRecognitionResult, SFSpeechRecognitionTask,
@@ -26,6 +32,10 @@ const AUTH_WAIT: Duration = Duration::from_secs(60);
 const FINAL_WAIT: Duration = Duration::from_secs(2);
 const TAP_FRAMES: u32 = 4096;
 const POLL: Duration = Duration::from_millis(50);
+/// 管道路的设备音频采样率（ATVV 协商值，caps 缺省口径一致）。
+const PIPED_RATE: f64 = 16_000.0;
+/// 管道兜底静默窗：发送端已停且超过它没新样本才收尾（比尾包窗 300 ms 宽）。
+const PIPE_GUARD: Duration = Duration::from_millis(400);
 
 struct Session {
     request: Retained<SFSpeechAudioBufferRecognitionRequest>,
@@ -179,4 +189,82 @@ pub fn run(
 pub fn authorized() -> bool {
     (unsafe { SFSpeechRecognizer::authorizationStatus() })
         == SFSpeechRecognizerAuthorizationStatus::Authorized
+}
+
+/// 路 1（设备音频管道，S25b）：外部 16 kHz i16 mono PCM 直灌识别器。
+///
+/// `rx` 收一段段解码后的 PCM（ATVV 会话松手后还会推 ~300 ms 尾包，发送端排空才
+/// drop，所以以「通道断开」为音频结束信号，不能一见 stop 就收——尾音会丢）。
+/// `stop` 只作兜底闸门：发送端已停且无积压时提前收尾。
+pub fn run_piped(
+    stop: Arc<AtomicBool>,
+    rx: mpsc::Receiver<Vec<i16>>,
+    on_text: impl Fn(String, bool) + Send + Sync + 'static,
+) -> Result<(), String> {
+    ensure_authorized()?;
+    let s = start_session(on_text)?;
+    let format = unsafe {
+        AVAudioFormat::initWithCommonFormat_sampleRate_channels_interleaved(
+            AVAudioFormat::alloc(),
+            AVAudioCommonFormat::PCMFormatInt16,
+            PIPED_RATE,
+            1,
+            true,
+        )
+    }
+    .ok_or("无法建立 16 kHz 单声道 PCM 格式")?;
+    let mut last_chunk = Instant::now();
+    loop {
+        match rx.recv_timeout(POLL) {
+            Ok(chunk) => {
+                last_chunk = Instant::now();
+                append_pcm(&s.request, &format, &chunk);
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // 兜底闸门：发送端已停且 400 ms 没有新样本（尾包窗 300 ms 早过）
+                // 才收尾；正常路径靠通道断开，尾音一个不丢。
+                if stop.load(Ordering::SeqCst) && last_chunk.elapsed() > PIPE_GUARD {
+                    break;
+                }
+            }
+        }
+        if s.done.load(Ordering::SeqCst) {
+            break;
+        }
+    }
+    unsafe { s.request.endAudio() };
+    finish(&s)
+}
+
+/// 把 i16 PCM 拷进 `AVAudioPCMBuffer` 喂给识别请求（Speech 内部会按需重采样）。
+fn append_pcm(
+    request: &SFSpeechAudioBufferRecognitionRequest,
+    format: &AVAudioFormat,
+    pcm: &[i16],
+) {
+    if pcm.is_empty() {
+        return;
+    }
+    // 16-bit PCM 一帧一样本，frameCapacity 直接给样本数。
+    let Some(buf) = (unsafe {
+        AVAudioPCMBuffer::initWithPCMFormat_frameCapacity(
+            AVAudioPCMBuffer::alloc(),
+            format,
+            pcm.len() as u32,
+        )
+    }) else {
+        return;
+    };
+    let chans = unsafe { buf.int16ChannelData() };
+    if chans.is_null() {
+        return;
+    }
+    unsafe {
+        // 单声道交织：通道指针数组第一个元素即整段样本。
+        let dst = chans.read().as_ptr();
+        std::ptr::copy_nonoverlapping(pcm.as_ptr(), dst, pcm.len());
+        buf.setFrameLength(pcm.len() as u32);
+        request.appendAudioPCMBuffer(&buf);
+    }
 }

@@ -283,20 +283,51 @@ fn chrono_stamp() -> String {
     ms.to_string()
 }
 
-/* ── 语音坞（S12）：系统转写 hold-to-talk 的偏好与显式开关。 ── */
-#[tauri::command]
-fn remote_voice_get(
-    state: tauri::State<'_, std::sync::Arc<remote::voice::VoiceChannel>>,
+/* ── 语音坞（S12/S25b）：三路出口 hold-to-talk 的偏好与显式开关。 ── */
+/// 快照组装：状态 + 偏好 + 输出设备清单 + 绑定档案 id（页面一次拿齐）。
+///
+/// **设备枚举挪 blocking 线程**：`output_devices()` 走 CoreAudio，那是无超时的
+/// 跨进程 IPC，挂主线程就是挂界面（源仓 2026-12-09 实报）；枚举失败不连累
+/// 状态读数（给空清单）。
+async fn voice_snapshot(
+    voice: &std::sync::Arc<remote::voice::VoiceChannel>,
+    ble: &std::sync::Arc<remote::ble::BleSession>,
 ) -> serde_json::Value {
-    state.snapshot()
+    let mut snap = voice.snapshot();
+    let devices = tauri::async_runtime::spawn_blocking(remote::voice::output_devices)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(target: "remote::voice", error = %e, "输出设备枚举线程失败");
+            serde_json::json!({"devices": [], "default": ""})
+        });
+    if let Some(obj) = snap.as_object_mut() {
+        obj.insert("devices".into(), devices);
+        // 绑定档案 id：增益按设备单独调、单独存，页面据此选 gain_by_profile 的键。
+        obj.insert(
+            "profile".into(),
+            serde_json::json!(ble.info().bound.and_then(|d| d.profile)),
+        );
+    }
+    snap
 }
 
 #[tauri::command]
-fn remote_voice_set(
+async fn remote_voice_get(
+    state: tauri::State<'_, std::sync::Arc<remote::voice::VoiceChannel>>,
+    ble: tauri::State<'_, std::sync::Arc<remote::ble::BleSession>>,
+) -> Result<serde_json::Value, String> {
+    Ok(voice_snapshot(state.inner(), ble.inner()).await)
+}
+
+/// 保存偏好并回整份快照（页面乐观保存后拿它兑现；只回 Settings 会让页面丢设备清单）。
+#[tauri::command]
+async fn remote_voice_set(
     settings: remote::voice::Settings,
     state: tauri::State<'_, std::sync::Arc<remote::voice::VoiceChannel>>,
-) -> Result<remote::voice::Settings, String> {
-    state.set_settings(settings)
+    ble: tauri::State<'_, std::sync::Arc<remote::ble::BleSession>>,
+) -> Result<serde_json::Value, String> {
+    state.set_settings(settings)?;
+    Ok(voice_snapshot(state.inner(), ble.inner()).await)
 }
 
 #[tauri::command]
@@ -311,6 +342,18 @@ fn remote_voice_press(
 #[tauri::command]
 fn remote_voice_release(state: tauri::State<'_, std::sync::Arc<remote::voice::VoiceChannel>>) {
     state.release();
+}
+
+/// 本机已启用、可选择的输入法清单（路 2 组合框数据源；非 macOS 恒空）。
+#[tauri::command]
+fn remote_ime_list() -> Vec<remote::ime::ImeSource> {
+    remote::ime::list()
+}
+
+/// 打开系统「键盘 → 输入法」设置面板（输入法增删与启用入口）。
+#[tauri::command]
+fn remote_ime_open_settings() {
+    remote::ime::open_settings();
 }
 
 /* ── BLE 身份与遥测（S24，Q7=C 全量对齐）：型号/电量/绑定；按键主路仍走 hid。 ── */
@@ -401,6 +444,8 @@ pub fn run() {
             remote_voice_set,
             remote_voice_press,
             remote_voice_release,
+            remote_ime_list,
+            remote_ime_open_settings,
             remote_ble_info,
             remote_scan,
             remote_connect,

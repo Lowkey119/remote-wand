@@ -4,7 +4,10 @@
 //! 没绑的键（返回/主页/菜单/TV）原生行为乱入。UserKeyMapping 直接在 HID 层改写：
 //! destination=0 = 系统确定性收不到，而原始报告不受影响——我们的读线程照常看到按下。
 //! 电源键 0x66 不置 0 而是改写为 F20：不映射则一按整机睡眠（旧仓教训）。
-//! 语音键 0x3E 置 0（它没有可回注的系统键，去向随语音坞片 S12 再定）。
+//! 语音键 0x3E 去向随语音偏好（S25b）：默认置 0（无可回注系统键）；路 2 且配了
+//! 输入法时改写为硬件 Fn（0x00FF_0000_0003，源仓真机事实：微信输入法语音只认硬件 Fn，
+//! 合成 CGEvent 不认）——物理按下即触发输入法语音，本仓读线程照常看到原始报告（上条），
+//! 两不冲突。
 //! 方向键（0x4F-0x52）与 OK(0x28)、音量 0x80/0x81 **不改**：导航与音量保持原生透传
 //! （旧仓用户口径「原神手感」，2026-11-27）。
 //!
@@ -26,9 +29,16 @@ const USAGE_POWER: u64 = 0x0066;
 const USAGE_F20: u64 = 0x006F;
 const SRC_POWER: u64 = (KEYBOARD_PAGE << 32) | USAGE_POWER;
 const DST_F20: u64 = (KEYBOARD_PAGE << 32) | USAGE_F20;
-/// 语音键（mic，键盘页 0x3E，旧仓真机捕获）：共享模式先禁用，去向随语音坞片再定。
+/// 语音键（mic，键盘页 0x3E，旧仓真机捕获）：默认禁用，路 2+输入法时改写为硬件 Fn。
 const USAGE_VOICE: u64 = 0x003E;
 const SRC_VOICE: u64 = (KEYBOARD_PAGE << 32) | USAGE_VOICE;
+/// 硬件 Fn/🌐 键（源仓真机事实编码，2026-11-21 实测：输入法语音只认它）。
+const DST_FN: u64 = 0x00FF_0000_0003;
+
+/// 路 2 在位且配了输入法时语音键改写为硬件 Fn；false = 禁用置 0（voice 模块随语音偏好置）。
+static VOICE_TO_FN: AtomicBool = AtomicBool::new(false);
+/// 最近一次 apply 的动态禁用清单：语音键换向就地重写时原样复用（不重查映射表）。
+static LAST_EXTRA: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
 
 /// 共享模式设备级禁用清单（键盘页 usage，本仓档案键表实测值）：
 /// 0x35=TV、0x4A=主页、0x65=菜单、0xF1=返回（非标准值，SayAll 清单不含本设备返回键，照抄会漏）。
@@ -69,7 +79,7 @@ fn entry(src: u64, dst: u64) -> String {
 /// 动态项是共享模式的「按键独占」：绑了槽的键在 HID 层禁掉（系统收不到，双份没了），
 /// 读线程照常看到原始报告，手势与未绑手势的回注由 hid.rs 负责——
 /// 用确定性的设备级改写替代旧仓会静默失效的 tap 抑制账本。
-fn desired(extra: &[u64]) -> Vec<(u64, u64)> {
+fn desired(extra: &[u64], voice_to_fn: bool) -> Vec<(u64, u64)> {
     let mut v: Vec<(u64, u64)> = DISABLE_USAGES
         .iter()
         .chain(extra)
@@ -77,9 +87,26 @@ fn desired(extra: &[u64]) -> Vec<(u64, u64)> {
         .collect();
     v.sort_unstable();
     v.dedup();
-    v.push((SRC_VOICE, 0));
+    v.push((SRC_VOICE, if voice_to_fn { DST_FN } else { 0 }));
     v.push((SRC_POWER, DST_F20));
     v
+}
+
+/// 设定语音键去向；调用方随后 [`reapply_if_active`]，表在位即就地跟上。
+pub fn set_voice_to_fn(on: bool) {
+    VOICE_TO_FN.store(on, Ordering::SeqCst);
+}
+
+/// 改写表在位时按当前口径重写（语音键换向的即时通道）；不在位什么都不做，
+/// 共享通道开启或看门狗补表时自然按新口径落定。
+pub fn reapply_if_active() {
+    if APPLIED.load(Ordering::SeqCst) {
+        // 先拷后写：apply 内部还要写 LAST_EXTRA，同一把 std::Mutex 不能重入。
+        let extra = LAST_EXTRA.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Err(e) = apply_share_key_map(&extra) {
+            tracing::warn!(target: "remote::powermap", "语音键换向重写改写表失败：{e}");
+        }
+    }
 }
 
 /// 回读解析：hidutil 打印为每条目一对 `MappingSrc = N;` / `MappingDst = N;`
@@ -117,7 +144,7 @@ fn parse_pairs(out: &str) -> Vec<(u64, u64)> {
 /// 应用共享模式按键改写表并回读校验全部条目（设备必须在场，否则 matching 落空 → 校验不过）。
 /// `extra` = 动态禁用清单（有绑定的键的 usage，见 [`desired`]）。
 pub fn apply_share_key_map(extra: &[u64]) -> Result<(), String> {
-    let want = desired(extra);
+    let want = desired(extra, VOICE_TO_FN.load(Ordering::SeqCst));
     let items: Vec<String> = want.iter().map(|(s, d)| entry(*s, *d)).collect();
     let set = format!(r#"{{"UserKeyMapping":[{}]}}"#, items.join(","));
     let matching = matching();
@@ -139,6 +166,7 @@ pub fn apply_share_key_map(extra: &[u64]) -> Result<(), String> {
         return Err(e);
     }
     tracing::info!(target: "remote::powermap", n = want.len(), "按键改写表已落定并回读校验通过");
+    *LAST_EXTRA.lock().unwrap_or_else(|e| e.into_inner()) = extra.to_vec();
     APPLIED.store(true, Ordering::SeqCst);
     Ok(())
 }
@@ -158,7 +186,9 @@ pub fn share_key_map_missing(extra: &[u64]) -> bool {
         Err(_) => return true,
     };
     let have = parse_pairs(&got);
-    desired(extra).iter().any(|p| !have.contains(p))
+    desired(extra, VOICE_TO_FN.load(Ordering::SeqCst))
+        .iter()
+        .any(|p| !have.contains(p))
 }
 
 /// 清除映射（共享通道收尾尽力而为；进程异常退出时映射会残留——
@@ -173,6 +203,7 @@ pub fn clear_share_key_map() {
         r#"{"UserKeyMapping":[]}"#,
     ]);
     APPLIED.store(false, Ordering::SeqCst);
+    LAST_EXTRA.lock().unwrap_or_else(|e| e.into_inner()).clear();
     tracing::info!(target: "remote::powermap", "按键改写表已清除");
 }
 
@@ -191,7 +222,7 @@ mod tests {
     fn desired_matches_xiaomi_keytable_policy() {
         // 方向键（0x4F-0x52）与 OK(0x28)、音量（0x80/0x81）默认保持原生透传，
         // 其余（TV/主页/菜单/返回/语音）禁用，电源键改写 F20。
-        let want = desired(&[]);
+        let want = desired(&[], false);
         let usages: Vec<u64> = want.iter().map(|(s, _)| s & 0xFFFF).collect();
         for u in [0x35u64, 0x3E, 0x4A, 0x65, 0x66, 0xF1] {
             assert!(usages.contains(&u), "缺 {u:X}");
@@ -206,7 +237,7 @@ mod tests {
     /// 动态禁用（有绑定的键）并进表且去重；电源键仍是唯一非 0 改写。
     #[test]
     fn desired_includes_dynamic_disables() {
-        let want = desired(&[0x52, 0x28, 0x35]); // 上、OK、TV（TV 与静态清单重复）
+        let want = desired(&[0x52, 0x28, 0x35], false); // 上、OK、TV（TV 与静态清单重复）
         let usages: Vec<u64> = want.iter().map(|(s, _)| s & 0xFFFF).collect();
         assert!(usages.contains(&0x52) && usages.contains(&0x28));
         assert_eq!(
@@ -214,6 +245,17 @@ mod tests {
             1,
             "重复项必须去重"
         );
+        assert_eq!(want.iter().filter(|(_, d)| *d != 0).count(), 1);
+    }
+
+    /// 路 2+输入法在位时语音键改写为硬件 Fn（非 0 条目变两条）；关掉回禁用。
+    #[test]
+    fn voice_key_follows_voice_to_fn() {
+        let want = desired(&[], true);
+        assert!(want.contains(&(SRC_VOICE, DST_FN)));
+        assert_eq!(want.iter().filter(|(_, d)| *d != 0).count(), 2);
+        let want = desired(&[], false);
+        assert!(want.contains(&(SRC_VOICE, 0)));
         assert_eq!(want.iter().filter(|(_, d)| *d != 0).count(), 1);
     }
 

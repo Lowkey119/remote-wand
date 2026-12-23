@@ -1,6 +1,6 @@
 [package]
 name = "remote-wand"
-version = "0.1.27"
+version = "0.1.28"
 edition = "2021"
 description = "蓝牙遥控器驱动的编码代理指挥器"
 
@@ -60,6 +60,11 @@ objc2-avf-audio = { version = "0.3.2", default-features = false, features = [
   "std", "block2", "AVAudioApplication", "AVAudioEngine", "AVAudioNode", "AVAudioIONode",
   "AVAudioFormat", "AVAudioBuffer", "AVAudioTime", "AVAudioTypes",
 ] }
+
+# 语音路 2（S25b，Q7=C 全量对齐）：cpal 把解码 PCM 灌进虚拟声卡（BlackHole 类）；
+# uuid 用于 ATVV 128-bit 特征 UUID 解析（btleplug 特征匹配）。版本与 llm-switch 同批。
+cpal = "0.18"
+uuid = "1"
 
 # BLE 身份与遥测（S24，Q7=C 全量对齐）：btleplug 走 CoreBluetooth 读 DIS 型号/电池服务，
 # 版本与 llm-switch 同批（只读对齐口径）；tokio 只用 time/sync（轮询节奏 + 每台一把 GATT 锁）。

@@ -14,3 +14,11 @@ pub fn run(
 ) -> Result<(), String> {
     Err("系统转写只在 macOS 落地".into())
 }
+
+pub fn run_piped(
+    _stop: Arc<AtomicBool>,
+    _rx: std::sync::mpsc::Receiver<Vec<i16>>,
+    _on_text: impl Fn(String, bool) + Send + Sync + 'static,
+) -> Result<(), String> {
+    Err("系统转写只在 macOS 落地".into())
+}

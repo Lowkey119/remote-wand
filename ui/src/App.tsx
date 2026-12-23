@@ -747,7 +747,7 @@ export default function App() {
               )}
             </Section>
             <div className="md:col-span-2">
-              <Section title="语音" sub="按住遥控器语音键开麦，系统转写后注入当前输入框；语音键是专用键，不参与映射">
+              <Section title="语音" sub="按住遥控器语音键开麦：系统转写注入输入框，或经虚拟声卡透传给输入法；语音键是专用键，不参与映射">
                 <div className="max-w-[460px]">
                   <VoiceDock onNotice={setNotice} />
                 </div>

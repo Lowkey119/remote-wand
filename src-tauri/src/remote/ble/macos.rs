@@ -60,6 +60,28 @@ pub struct BleSession {
     gatts: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
+/// 语音会话目标不可用的两类原因（S25b）：调用方据此决定回落还是报错。
+pub enum TargetErr {
+    /// 未绑定、或绑定档案没有 ATVV 通道 → 调用方可回落 Mac 本机麦。
+    NoChannel,
+    /// 绑定了但当前不可用（未连接/不在清单/档案缺失）→ 原样报因，不静默回落。
+    Unavailable(String),
+}
+
+/// 语音会话目标：绑定外设 + 带 ATVV 通道的档案 + 该台 GATT 锁。
+///
+/// 锁由会话全程持有：语音会话与遥测探针在同一 CBPeripheral 上并发 GATT 操作
+/// 会互踩回调（S24 纪律，llm-switch v0.2.90 真机复现过）。
+pub struct VoiceTarget {
+    pub peripheral: btleplug::platform::Peripheral,
+    /// 档案（含 ATVV 参数）。
+    pub profile: &'static DeviceProfile,
+    /// 档案 id（增益按设备单独查 gain_by_profile 用）。
+    pub profile_id: String,
+    /// 该台 GATT 锁（会话全程持有）。
+    pub gatt: Arc<tokio::sync::Mutex<()>>,
+}
+
 /// 绑定持久化文件（配置目录）：重启后按 id 续接，型号只是展示缓存。
 fn bind_path() -> Option<std::path::PathBuf> {
     mapping::dir().map(|d| d.join(BIND_FILE))
@@ -271,6 +293,41 @@ impl BleSession {
             .expect("ble telemetry poisoned")
             .remove(id);
         Ok(())
+    }
+
+    /// 语音会话目标：绑定设备 + 带 ATVV 通道的档案 + 该台 GATT 锁。
+    ///
+    /// 不在这里做服务发现：发现也是 GATT 操作，交给会话持锁后做（与探针互斥）。
+    pub async fn voice_target(&self) -> Result<VoiceTarget, TargetErr> {
+        use btleplug::api::{Central, Peripheral as _};
+        let bind = read_bind().ok_or(TargetErr::NoChannel)?;
+        let prof = profile::by_id(&bind.profile).ok_or_else(|| {
+            TargetErr::Unavailable(format!("绑定档案 {} 不在档案表里", bind.profile))
+        })?;
+        if prof.atvv.is_none() {
+            return Err(TargetErr::NoChannel);
+        }
+        let adapter = self.adapter().await.map_err(TargetErr::Unavailable)?;
+        let p = adapter
+            .peripherals()
+            .await
+            .map_err(|e| TargetErr::Unavailable(e.to_string()))?
+            .into_iter()
+            .find(|p| p.id().to_string() == bind.id)
+            .ok_or_else(|| {
+                TargetErr::Unavailable("绑定的外设不在系统清单里，重新扫描".to_string())
+            })?;
+        if !p.is_connected().await.unwrap_or(false) {
+            return Err(TargetErr::Unavailable(
+                "遥控器未连接，先在设备页连接".into(),
+            ));
+        }
+        Ok(VoiceTarget {
+            peripheral: p,
+            profile: prof,
+            profile_id: prof.id.to_string(),
+            gatt: self.gatt_for(&bind.id),
+        })
     }
 
     /// 探一轮遥测：已连白名单设备各读电量（0x180F/0x2A19）+ DIS 型号（0x180A/0x2A24）。
