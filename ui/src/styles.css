@@ -79,6 +79,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* HUD 透明窗（S13b）：body 不底色，否则大字图标后面是一块实色，透明置顶就白做了。 */
+body.hud-view {
+  background: transparent;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--c-accent) 28%, transparent);
 }

@@ -542,6 +542,19 @@ fn reader_thread(
                 for (button, gesture) in gestures.tick(now) {
                     fire(&app, &map, prof, button, gesture, exclusive);
                 }
+                // S13b：鼠标模式 OK 长按——到点触发映射的长按动作（绑了才动）；
+                // 触发过松键就不再点左键（源仓 mouse_ok_long 的本意，死闸修活）。
+                if mode::is_mouse() && mode::ok_long_due(mapping::timing().long_ms) {
+                    mode::mark_ok_long();
+                    fire(
+                        &app,
+                        &map,
+                        prof,
+                        RemoteButton::Ok,
+                        mapping::Gesture::Long,
+                        exclusive,
+                    );
+                }
                 if exclusive {
                     // 独占后系统不自动重复，未绑键的长按连发由我们自驱。
                     for button in repeat.tick(now) {
@@ -585,17 +598,23 @@ fn reader_thread(
                     let Some(button) = prof.key_of(usage) else {
                         continue;
                     };
-                    // 鼠标模式下方向键/确认键就地推指针，不进手势判定——
-                    // 手势要等满双击窗，拿它挪指针会一顿一顿的。
+                    // 鼠标模式下方向/确认/音量就地接管，不进手势判定——
+                    // 手势要等满双击窗，拿它挪指针会一顿一顿的（S13b：按住连发/松键点/滚轮归 mode.rs）。
                     if quickpanel::visible(&app) {
                         if let Some(injection) = panel_key(button) {
                             inject::send(&app, injection);
                             continue;
                         }
                     }
-                    if let Some(injection) = mode::key_action(button) {
-                        inject::send(&app, injection);
-                        continue;
+                    if mode::is_mouse() {
+                        match mode::on_down(button) {
+                            mode::ModeEvent::Inject(injection) => {
+                                inject::send(&app, injection);
+                                continue;
+                            }
+                            mode::ModeEvent::Swallow => continue,
+                            mode::ModeEvent::Pass => {}
+                        }
                     }
                     if button == RemoteButton::Mic {
                         // 语音键按下即开麦，松手在下面的 up 分支；不再进三槽手势判定。
@@ -642,11 +661,23 @@ fn reader_thread(
                         }
                         continue;
                     }
+                    // 方向键抬起必须无条件清掩码位：模式可能刚切走、面板可能正盖着，
+                    // 掩码都不能留（源仓口径：不留「鼠标自己飘」）。
+                    if let Some(bit) = mode::dir_bit(button) {
+                        mode::clear_dir(bit);
+                    }
                     if quickpanel::visible(&app) && panel_key(button).is_some() {
                         continue; // 按下时已投给面板
                     }
-                    if mode::key_action(button).is_some() {
-                        continue; // 按下时已就地处理过
+                    if mode::is_mouse() {
+                        match mode::on_up(button) {
+                            mode::ModeEvent::Inject(injection) => {
+                                inject::send(&app, injection);
+                                continue;
+                            }
+                            mode::ModeEvent::Swallow => continue,
+                            mode::ModeEvent::Pass => {}
+                        }
                     }
                     if exclusive {
                         repeat.release(button);
@@ -666,6 +697,8 @@ fn reader_thread(
     edges.clear();
     gestures.clear();
     repeat.clear();
+    // 方向键按着掉线，松键事件永远不来：清掩码，别留指针一直飘。模式与步长不动。
+    mode::reset_transient();
     if !exclusive && prof.power_map {
         // 最后一条共享读线程退出才清表（表是设备级共用的，别连坐抹掉在用的）。
         if SHARED_OPEN.fetch_sub(1, Ordering::SeqCst) <= 1 {
@@ -682,6 +715,8 @@ fn reader_thread(
 /// 一条边沿：先落日志（本切片的验收面），再推给前端。
 fn emit_key(app: &AppHandle, prof: &'static DeviceProfile, edge: &'static str, usage: u16) {
     let button = prof.key_of(usage);
+    // 任何遥控按键都算「有操作」：刷新鼠标模式的闲置看门狗（源仓同款口径）。
+    mode::touch();
     tracing::info!(target: "remote::key", profile = prof.id, edge,
         usage = format!("{usage:#04x}"),
         key = button.map(RemoteButton::label).unwrap_or("未知键"),

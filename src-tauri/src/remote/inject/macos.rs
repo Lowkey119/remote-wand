@@ -127,6 +127,38 @@ pub fn mouse_move_rel(dx: i32, dy: i32) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 光标归位到主屏中央（S13b 切入鼠标模式用）：远距离操作时光标常停在角落/屏幕外，
+/// 切进来先看得见。**必须在主线程调用**。
+pub fn mouse_center() -> Result<(), String> {
+    require_trusted()?;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSScreen;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return Err("不在主线程，光标没归位".to_string());
+    };
+    let (w, h) = match NSScreen::mainScreen(mtm) {
+        Some(screen) => {
+            let f = screen.frame();
+            (f.size.width, f.size.height)
+        }
+        None => (0.0, 0.0),
+    };
+    if w <= 0.0 || h <= 0.0 {
+        return Err("拿不到主屏尺寸，光标没归位".to_string());
+    }
+    enigo()?
+        .move_mouse((w / 2.0) as i32, (h / 2.0) as i32, Coordinate::Abs)
+        .map_err(|e| e.to_string())
+}
+
+/// 滚轮（S13b 鼠标模式音量键→滚轮用）：负数向上、正数向下。**必须在主线程调用**。
+pub fn mouse_scroll(lines: i32) -> Result<(), String> {
+    require_trusted()?;
+    enigo()?
+        .scroll(lines, enigo::Axis::Vertical)
+        .map_err(|e| e.to_string())
+}
+
 /// 鼠标点击。**必须在主线程调用**。
 pub fn mouse_click(button: MouseButton) -> Result<(), String> {
     require_trusted()?;

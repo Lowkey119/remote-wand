@@ -132,6 +132,24 @@ fn remote_pointer_mode(to: &str) -> Result<&'static str, String> {
     remote::mode::set(to)
 }
 
+/// 鼠标基础步长（S13b）：读。
+#[tauri::command]
+fn remote_mouse_step() -> i32 {
+    remote::mode::step()
+}
+
+/// 鼠标基础步长（S13b）：写。越界截到 1…100（键时序同款口径），回有效值。
+#[tauri::command]
+fn remote_mouse_step_set(step: i32) -> i32 {
+    remote::mode::set_step(step)
+}
+
+/// HUD 窗轮询的只读状态：当前是否鼠标模式（动态窗收不到广播）。
+#[tauri::command]
+fn remote_mouse_hud_state() -> bool {
+    remote::mode::hud_state()
+}
+
 /// bundle id → 专属表路径；认不出身份（空 id、拿不到用户目录）就说破，不要写到一个没名字的文件里。
 fn table_path(bundle: &str) -> Result<std::path::PathBuf, String> {
     remote::mapping::table_file(bundle)
@@ -364,6 +382,9 @@ pub fn run() {
             remote_scheme_load,
             remote_scheme_delete,
             remote_pointer_mode,
+            remote_mouse_step,
+            remote_mouse_step_set,
+            remote_mouse_hud_state,
             remote_macros_get,
             remote_macro_save,
             remote_macro_delete,
@@ -389,6 +410,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let state: RemoteState = (*handle.state::<RemoteState>()).clone();
             remote::hid::spawn(handle.clone(), state.clone());
+            // 鼠标模式连续移动线程 + 落盘还原（S13b）：种句柄、还原模式/步长、起看门狗。
+            remote::mode::init(app.handle().clone());
             // BLE 遥测轮询（S24）：macOS 首轮延迟 5s、之后 60s 一轮，探完推 remote://ble；
             // 非 macOS 是 no-op stub。放在 front::watch 移走 handle 之前。
             remote::ble::start_poll(&handle);

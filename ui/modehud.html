@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>模式提示</title>
+    <script>
+      try {
+        var p = localStorage.getItem("remote-wand.theme") || "system";
+        var d = p === "dark" || (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = d ? "dark" : "light";
+        document.documentElement.style.colorScheme = d ? "dark" : "light";
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="hud-view">
+    <div id="root" class="h-full"></div>
+    <script type="module" src="/src/hud-main.tsx"></script>
+  </body>
+</html>

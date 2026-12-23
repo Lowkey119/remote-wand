@@ -93,6 +93,7 @@ export default function App() {
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimer = useRef(0);
   const [timing, setTiming] = useState<Timing | null>(null);
+  const [mouseStep, setMouseStep] = useState<number | null>(null);
   const [schemes, setSchemes] = useState<Scheme[]>([]);
   const [schemeName, setSchemeName] = useState("");
   const [macros, setMacros] = useState<Macro[]>([]);
@@ -203,6 +204,7 @@ export default function App() {
     invoke<Status>("remote_status").then(setStatus).catch(() => {});
     invoke<KeyInfo[]>("remote_keys").then(setKeyInfos).catch(() => {});
     invoke<Timing>("remote_timing").then(setTiming).catch(() => {});
+    invoke<number>("remote_mouse_step").then(setMouseStep).catch(() => {});
     invoke<FrontTable>("remote_front").then(setFront).catch(() => {});
     loadTable(null);
     reloadPerms();
@@ -714,6 +716,31 @@ export default function App() {
                 >
                   切成{status?.pointer === "mouse" ? "导航" : "鼠标"}
                 </Button>
+              </div>
+              <div className="mt-2 flex items-center gap-3 rounded-[6px] border border-line bg-surface px-3 py-2 text-[12px]">
+                <span className="flex items-center gap-2">
+                  <MousePointer2 className="h-3.5 w-3.5 text-muted" aria-hidden />
+                  指针步长
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  className="w-20 rounded-[6px] border border-line bg-canvas px-2 py-1 text-ink focus:border-accent"
+                  value={mouseStep ?? ""}
+                  onChange={(e) =>
+                    setMouseStep(e.target.value === "" ? null : Number(e.target.value))
+                  }
+                  onBlur={() =>
+                    void invoke<number>("remote_mouse_step_set", { step: mouseStep })
+                      .then(setMouseStep) // 回有效值：越界被截到 1…100
+                      .catch((e) => setNotice({ kind: "bad", text: `步长保存失败：${e}` }))
+                  }
+                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                />
+                <span className="text-faint">
+                  方向键每次移动像素；按住渐快、2 倍封顶（1…100）
+                </span>
               </div>
               {status?.detail && (
                 <p className="mt-3 rounded-[6px] bg-surface px-3 py-2 text-[12px] text-muted">{status.detail}</p>

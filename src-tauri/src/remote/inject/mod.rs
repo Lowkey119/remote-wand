@@ -27,6 +27,10 @@ pub enum Injection {
         dy: i32,
     },
     MouseClick(MouseButton),
+    /// 光标归位主屏中央（S13b 切入鼠标模式）。
+    MouseCenter,
+    /// 滚轮（S13b 鼠标模式音量键→滚轮）：负数向上、正数向下。
+    MouseScroll(i32),
     /// 媒体系统键（NSEvent systemDefined）：0=音量+ 1=音量- 2=静音。
     /// 独占模式回注音量键走这条路——它们没有 kVK。
     SystemKey(u8),
@@ -76,6 +80,8 @@ fn apply(injection: Injection) -> Result<(), String> {
         Injection::Text(text) => macos::inject_text(&text),
         Injection::MouseMove { dx, dy } => macos::mouse_move_rel(dx, dy),
         Injection::MouseClick(button) => macos::mouse_click(button),
+        Injection::MouseCenter => macos::mouse_center(),
+        Injection::MouseScroll(lines) => macos::mouse_scroll(lines),
         Injection::SystemKey(kind) => macos::system_key(kind),
     }
 }

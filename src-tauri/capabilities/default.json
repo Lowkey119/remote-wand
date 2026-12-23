@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "默认主窗口权限",
-  "windows": ["main", "quickpanel"],
+  "windows": ["main", "quickpanel", "mode-hud"],
   "permissions": ["core:default"]
 }
