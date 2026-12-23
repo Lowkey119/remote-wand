@@ -26,6 +26,7 @@ pub mod mode;
 pub mod orca;
 pub mod perms;
 pub mod powermap;
+pub mod presets;
 pub mod profile;
 pub mod quickpanel;
 #[cfg(target_os = "macos")]

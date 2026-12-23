@@ -24,7 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -34,11 +34,13 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::remote::actions::Action;
 use crate::remote::front::FrontApp;
+use crate::remote::herdr;
 use crate::remote::inject::{self, Injection};
 use crate::remote::keys::{
     native_event, now_millis, parse_usages, EdgeTracker, KeyEdge, NativeEvent, RemoteButton,
     RepeatGate,
 };
+use crate::remote::presets;
 use crate::remote::profile::{self, DeviceProfile, SeizePolicy};
 use crate::remote::{actions, mapping, mode, perms, powermap, quickpanel};
 
@@ -108,6 +110,12 @@ pub struct RemoteState {
     /// 最近一次读到的前台 App（页面存表后要按它重算生效表）
     last_front: Arc<Mutex<Option<FrontApp>>>,
     front: Arc<Mutex<FrontTable>>,
+    /// 二级识别结果：前台是终端且 herdr TUI 在跑（agent.list 探活，S26）。
+    herdr_in_terminal: Arc<AtomicBool>,
+    /// 探针在飞标志：一次只允许一个探活，避免前台抖动时堆线程。
+    herdr_probe: Arc<AtomicBool>,
+    /// 探针代际：旧探针回来发现代际过期就丢弃结果。
+    herdr_gen: Arc<AtomicU64>,
 }
 
 impl RemoteState {
@@ -124,6 +132,9 @@ impl RemoteState {
                 bundle: None,
                 table: mapping::default_label(),
             })),
+            herdr_in_terminal: Arc::new(AtomicBool::new(false)),
+            herdr_probe: Arc::new(AtomicBool::new(false)),
+            herdr_gen: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -156,16 +167,35 @@ impl RemoteState {
             .expect("remote default map poisoned")
             .clone();
         let app_table = bundle.as_deref().and_then(mapping::load_app_table);
+        // 预置表是那个应用的基底（取代默认表），用户专属表仍盖在其上（S26）。
+        let terminal = presets::is_terminal_bundle(bundle.as_deref());
+        let preset = presets::for_bundle(
+            bundle.as_deref(),
+            self.herdr_in_terminal.load(Ordering::Relaxed),
+        );
+        let (base, base_label) = match &preset {
+            Some(p) => (p.map.clone(), p.name.to_string()),
+            None => (default.clone(), mapping::default_label()),
+        };
         let (map, table) = match &app_table {
             Some(table) => (
-                mapping::overlay(&default, table),
-                bundle
-                    .as_deref()
-                    .and_then(mapping::table_file)
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "专属表".into()),
+                mapping::overlay(&base, table),
+                match preset {
+                    Some(p) => format!("{} 预置表 + 专属覆盖", p.name),
+                    None => bundle
+                        .as_deref()
+                        .and_then(mapping::table_file)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "专属表".into()),
+                },
             ),
-            None => (default, mapping::default_label()),
+            None => (
+                base,
+                match preset {
+                    Some(p) => format!("{} 预置表", p.name),
+                    None => base_label,
+                },
+            ),
         };
         *self.map.lock().expect("remote map poisoned") = map;
         *self.last_front.lock().expect("remote front poisoned") = app.clone();
@@ -188,6 +218,26 @@ impl RemoteState {
             }
             // 生效表换了，共享模式的动态禁用清单跟着换。
             self.sync_powermap();
+        }
+        // 二级识别（S26）：前台是终端就在旁路探一次 herdr 活没活。探活是同步阻塞的
+        // （最坏 800ms），绝不在主线程做；探针回来代际没过期才换表重推。
+        if terminal && !self.herdr_probe.swap(true, Ordering::Relaxed) && handle.is_some() {
+            let gen = self.herdr_gen.fetch_add(1, Ordering::Relaxed) + 1;
+            let state = self.clone();
+            let handle = handle.cloned();
+            std::thread::spawn(move || {
+                let alive = herdr::call("agent.list", serde_json::Value::Null).is_ok();
+                if state.herdr_gen.load(Ordering::Relaxed) == gen {
+                    state.herdr_in_terminal.store(alive, Ordering::Relaxed);
+                    let front = state
+                        .last_front
+                        .lock()
+                        .expect("remote front poisoned")
+                        .clone();
+                    state.apply_front(front, handle.as_ref());
+                }
+                state.herdr_probe.store(false, Ordering::Relaxed);
+            });
         }
     }
 
