@@ -356,6 +356,44 @@ fn remote_ime_open_settings() {
     remote::ime::open_settings();
 }
 
+/* ── App 绑定（S27）：已安装清单 / 图标 / 原生浏览 + 每 App 聚焦策略。 ── */
+
+/// 已安装应用清单：扫描几百毫秒，放阻塞线程；缓存优先，`refresh` 手动作废重扫。
+#[tauri::command]
+async fn remote_apps(refresh: bool) -> Vec<remote::applist::AppEntry> {
+    tauri::async_runtime::spawn_blocking(move || remote::applist::apps(refresh))
+        .await
+        .unwrap_or_default()
+}
+
+/// 应用图标：系统按 LaunchServices 出图，base64 PNG（按需取，整表预取会撑爆 IPC）。
+#[tauri::command]
+fn remote_app_icon(path: String) -> Result<String, String> {
+    remote::applist::icon_png(&path)
+}
+
+/// 「浏览…」：原生选择框挑 .app。**必须在主线程**（Tauri 同步命令就在主线程）。
+#[tauri::command]
+fn remote_app_pick() -> Result<Option<remote::applist::AppEntry>, String> {
+    remote::applist::pick_app()
+}
+
+/// 某个 App 的聚焦策略（没配回 None = 打开后不补聚焦）。
+#[tauri::command]
+fn remote_app_focus_get(
+    bundle_id: String,
+) -> Result<Option<remote::appfocus::AppFocusProfile>, String> {
+    let dir = remote::mapping::dir().ok_or("拿不到配置目录")?;
+    Ok(remote::appfocus::get(&dir, &bundle_id))
+}
+
+/// 存某个 App 的聚焦策略；策略 `None` = 删条目（回 `false` 表示没删到东西）。
+#[tauri::command]
+fn remote_app_focus_set(def: remote::appfocus::AppFocusProfile) -> Result<bool, String> {
+    let dir = remote::mapping::dir().ok_or("拿不到配置目录")?;
+    remote::appfocus::set(&dir, def)
+}
+
 /* ── BLE 身份与遥测（S24，Q7=C 全量对齐）：型号/电量/绑定；按键主路仍走 hid。 ── */
 #[tauri::command]
 fn remote_ble_info(
@@ -446,6 +484,11 @@ pub fn run() {
             remote_voice_release,
             remote_ime_list,
             remote_ime_open_settings,
+            remote_apps,
+            remote_app_icon,
+            remote_app_pick,
+            remote_app_focus_get,
+            remote_app_focus_set,
             remote_ble_info,
             remote_scan,
             remote_connect,
@@ -460,6 +503,8 @@ pub fn run() {
             // BLE 遥测轮询（S24）：macOS 首轮延迟 5s、之后 60s 一轮，探完推 remote://ble；
             // 非 macOS 是 no-op stub。放在 front::watch 移走 handle 之前。
             remote::ble::start_poll(&handle);
+            // 应用清单预热（S27）：后台线程扫一轮填缓存，开面板/选择器时无感。
+            std::thread::spawn(remote::applist::warm);
             // 前台一换就换表（计划必做 2）：先读一次当前前台，别让页面开局空白。
             state.apply_front(remote::front::frontmost(), Some(&handle));
             remote::front::watch(move |front| state.apply_front(front, Some(&handle)));

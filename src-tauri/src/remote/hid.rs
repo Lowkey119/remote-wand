@@ -43,6 +43,7 @@ use crate::remote::keys::{
 use crate::remote::presets;
 use crate::remote::profile::{self, DeviceProfile, SeizePolicy};
 use crate::remote::{actions, mapping, mode, perms, powermap, quickpanel};
+use crate::remote::{appfocus, axfocus, front};
 
 /// hidapi 没有热插拔回调，靠 refresh 轮询收敛设备的出现与消失。
 const SCAN_INTERVAL: Duration = Duration::from_secs(5);
@@ -824,7 +825,65 @@ fn fire(
     }
     if let Err(e) = actions::exec(&action, |injection| inject::send(app, injection)) {
         tracing::error!(target: "remote::mapping", key = button.label(), "动作执行失败：{e}");
+    } else if let Action::OpenApp {
+        bundle_id: Some(bundle),
+        ..
+    } = &action
+    {
+        // 「打开应用」成功后按该 App 的策略补一次聚焦（S27）。
+        schedule_app_focus(app, bundle);
     }
+}
+
+/// 延迟聚焦（S27，源仓 C6 口径）：领号 → 睡延迟 → 还是最新号且目标 App 仍在前台
+/// 才补聚焦；期间有人再要焦点或用户自己切走了，旧请求作废，不从用户手里抢光标。
+fn schedule_app_focus(app: &AppHandle, bundle_id: &str) {
+    let Some(dir) = mapping::dir() else { return };
+    let Some(p) = appfocus::get(&dir, bundle_id) else {
+        return;
+    };
+    if p.strategy.is_none() {
+        return;
+    }
+    let token = appfocus::claim();
+    let label = p.strategy.label();
+    let delay_ms = p.delay_ms;
+    let app = app.clone();
+    let bundle_id = bundle_id.to_string();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(delay_ms));
+        if !appfocus::is_current(token) {
+            tracing::debug!(target: "remote::mapping", bundle_id = %bundle_id, "延迟聚焦作废：期间有新的聚焦请求");
+            return;
+        }
+        // 目标还在不在前台要问 NSWorkspace，回主线程查（跨线程调用它没有保证）。
+        let (tx, rx) = std::sync::mpsc::channel();
+        let bid = bundle_id.clone();
+        let enqueued = app.run_on_main_thread(move || {
+            let still = front::frontmost().is_some_and(|f| f.bundle_id == bid);
+            let _ = tx.send(still);
+        });
+        if enqueued.is_err() || rx.recv().ok() != Some(true) {
+            tracing::debug!(target: "remote::mapping", bundle_id = %bundle_id, "延迟聚焦作废：目标 App 已不在前台");
+            return;
+        }
+        let outcome = match p.strategy {
+            appfocus::FocusStrategy::Shortcut { key, mods } => {
+                inject::send(&app, Injection::Key { key, mods });
+                Ok(())
+            }
+            // AX 是跨进程同步往返，就在本线程跑（同 `FocusInput` 动作口径），别拖主线程。
+            appfocus::FocusStrategy::Ax => axfocus::focus_input(),
+            appfocus::FocusStrategy::None => Ok(()),
+        };
+        match outcome {
+            Ok(()) => tracing::info!(target: "remote::mapping", bundle_id = %bundle_id,
+                strategy = label, delay_ms, "延迟聚焦已投递"),
+            Err(e) => {
+                tracing::error!(target: "remote::mapping", bundle_id = %bundle_id, "延迟聚焦失败：{e}")
+            }
+        }
+    });
 }
 
 /// 面板可见时的专用键位表：上下选条目、左右换 tab、确认执行、返回收窗、

@@ -601,15 +601,24 @@ mod tests {
         default.insert(
             RemoteButton::Up,
             Slots {
-                click: Some(Action::OpenApp { name: "A".into() }),
-                double: Some(Action::OpenApp { name: "B".into() }),
+                click: Some(Action::OpenApp {
+                    name: "A".into(),
+                    bundle_id: None,
+                }),
+                double: Some(Action::OpenApp {
+                    name: "B".into(),
+                    bundle_id: None,
+                }),
                 long: None,
             },
         );
         default.insert(
             RemoteButton::Ok,
             Slots {
-                click: Some(Action::OpenApp { name: "C".into() }),
+                click: Some(Action::OpenApp {
+                    name: "C".into(),
+                    bundle_id: None,
+                }),
                 ..Default::default()
             },
         );
@@ -618,7 +627,10 @@ mod tests {
         app.insert(
             RemoteButton::Up,
             Slots {
-                click: Some(Action::OpenApp { name: "D".into() }),
+                click: Some(Action::OpenApp {
+                    name: "D".into(),
+                    bundle_id: None,
+                }),
                 ..Default::default()
             },
         );
@@ -626,7 +638,10 @@ mod tests {
         assert_eq!(merged.len(), 2, "没写到的键要原样留着");
         assert_eq!(
             merged[&RemoteButton::Up].click,
-            Some(Action::OpenApp { name: "D".into() })
+            Some(Action::OpenApp {
+                name: "D".into(),
+                bundle_id: None
+            })
         );
         assert_eq!(
             merged[&RemoteButton::Up].double,
@@ -635,7 +650,10 @@ mod tests {
         );
         assert_eq!(
             merged[&RemoteButton::Ok].click,
-            Some(Action::OpenApp { name: "C".into() })
+            Some(Action::OpenApp {
+                name: "C".into(),
+                bundle_id: None
+            })
         );
     }
 
@@ -667,10 +685,22 @@ mod tests {
         assert_eq!(
             lookup(&map, RemoteButton::Ok, Gesture::Long),
             Some(&Action::OpenApp {
-                name: "TextEdit".into()
+                name: "TextEdit".into(),
+                bundle_id: None,
             })
         );
         assert_eq!(lookup(&map, RemoteButton::Ok, Gesture::Double), None);
+        // S27 新形状：带 bundleId 的 openApp 照常解（老表没这个字段也不炸）。
+        let map: KeyMap =
+            serde_json::from_str(r#"{"ok":{"click":{"kind":"openApp","name":"TextEdit","bundleId":"com.apple.TextEdit"}}}"#)
+                .unwrap();
+        assert_eq!(
+            lookup(&map, RemoteButton::Ok, Gesture::Click),
+            Some(&Action::OpenApp {
+                name: "TextEdit".into(),
+                bundle_id: Some("com.apple.TextEdit".into()),
+            })
+        );
     }
 
     #[test]

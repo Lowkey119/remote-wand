@@ -1,6 +1,6 @@
 [package]
 name = "remote-wand"
-version = "0.1.29"
+version = "0.1.30"
 edition = "2021"
 description = "蓝牙遥控器驱动的编码代理指挥器"
 
@@ -48,6 +48,10 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "NSWorkspace",
   "NSRunningApplication",
   "NSScreen",
+  # S27 App 绑定：图标出 PNG（NSBitmapImageRep，结构体导出还要 NSImageRep 特性）与「浏览…」原生选择框（NSOpenPanel）。
+  "NSBitmapImageRep",
+  "NSImageRep",
+  "NSOpenPanel",
 ] }
 block2 = "0.6"
 
@@ -71,3 +75,9 @@ uuid = "1"
 btleplug = "0.13"
 tokio = { version = "1", default-features = false, features = ["time", "sync"] }
 futures-util = "0.3"
+# S27 应用清单：图标 TIFF→PNG 后 base64 给前端（版本随依赖树里已有的 0.21）。
+base64 = "0.21"
+
+[dev-dependencies]
+# S27 应用清单单测：喂临时目录里的假 .app。
+tempfile = "3"

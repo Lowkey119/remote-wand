@@ -5,7 +5,7 @@ import { fmtShortcut } from "./shortcut";
 export type Action =
   | { kind: "shortcut"; key: number; mods: number }
   | { kind: "text"; text: string }
-  | { kind: "openApp"; name: string }
+  | { kind: "openApp"; name: string; bundleId?: string }
   | { kind: "runCommand"; command: string }
   | { kind: "focusInput" }
   | { kind: "herdr"; method: string; params?: unknown; fallback?: Action }
@@ -98,7 +98,7 @@ export function fmtAction(a: Action, macroName?: (id: string) => string): string
     case "text":
       return `文本 ${cut(a.text, 10) || "（空）"}`;
     case "openApp":
-      return `打开 ${cut(a.name, 12) || "（空）"}`;
+      return `打开 ${cut(a.name || a.bundleId || "", 12) || "（空）"}`;
     case "runCommand":
       return `$ ${cut(a.command, 14) || "（空）"}`;
     case "focusInput":

@@ -6,6 +6,12 @@
 //! `ble` 是 BLE 身份与遥测（S24：型号/电量/绑定；按键主路仍在 `hid`，不开第二套输入通道）。
 
 pub mod actions;
+pub mod appfocus;
+#[cfg(target_os = "macos")]
+pub mod applist;
+#[cfg(not(target_os = "macos"))]
+#[path = "applist_stub.rs"]
+pub mod applist;
 pub mod atvv;
 pub mod axfocus;
 pub mod ble;

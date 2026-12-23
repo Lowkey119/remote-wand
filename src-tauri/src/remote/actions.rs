@@ -27,8 +27,13 @@ pub enum Action {
     Shortcut { key: u16, mods: u8 },
     /// 注入文本（输入法上屏，不碰剪贴板）。
     Text { text: String },
-    /// 打开应用（`open -a`）。
-    OpenApp { name: String },
+    /// 打开应用（`open -a`）。S27：`bundleId` 是选择器给的 bundle id，
+    /// 打开成功后按该 App 的聚焦策略补一次聚焦（没有就不聚焦，老表行为不变）。
+    OpenApp {
+        name: String,
+        #[serde(default, rename = "bundleId", skip_serializing_if = "Option::is_none")]
+        bundle_id: Option<String>,
+    },
     /// 运行命令。命令来自用户自己的映射表文件，与用户手敲等价，不再另设沙箱。
     RunCommand { command: String },
     /// 执行小灶指令（计划 §三 必做 6）：走 herdr 的 socket API。
@@ -80,7 +85,17 @@ pub fn exec(action: &Action, mut emit: impl FnMut(Injection)) -> Result<(), Stri
             mods: *mods,
         }),
         Action::Text { text } => emit(Injection::Text(text.clone())),
-        Action::OpenApp { name } => spawn("open", &["-a", name])?,
+        Action::OpenApp { name, bundle_id } => {
+            if !name.trim().is_empty() {
+                spawn("open", &["-a", name])?
+            } else {
+                // 只填了 bundle id 也认（`open -b` 收 bundle id）；两个都空才报错。
+                match bundle_id.as_deref().map(str::trim) {
+                    Some(b) if !b.is_empty() => spawn("open", &["-b", b])?,
+                    _ => return Err("打开应用：名字与 bundle id 至少填一个".into()),
+                }
+            }
+        }
         Action::RunCommand { command } => spawn("/bin/sh", &["-c", command])?,
         Action::FocusInput => axfocus::focus_input()?,
         Action::Herdr {

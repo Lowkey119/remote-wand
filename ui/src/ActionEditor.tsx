@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import {
   AppWindow,
   Command,
-  CornerDownLeft,
   Columns2,
   Fish,
   MousePointer2,
@@ -17,7 +16,9 @@ import {
   Waypoints,
   Workflow,
 } from "lucide-react";
-import { MODS, capture } from "./shortcut";
+import { AppFocusEditor } from "./AppFocusEditor";
+import { AppPicker } from "./AppPicker";
+import { ShortcutRec } from "./ShortcutRec";
 import {
   DEEP_METHODS,
   KINDS,
@@ -161,13 +162,26 @@ function Fields({
       );
     case "openApp":
       return (
-        <input
-          aria-label="应用名"
-          className={fieldCls}
-          placeholder="应用名（open -a 收的那个名字，如 TextEdit）"
-          value={value.name}
-          onChange={(e) => onChange({ ...value, name: e.target.value })}
-        />
+        <div className="flex flex-col gap-2">
+          <AppPicker
+            onPick={(e) => onChange({ ...value, name: e.name, bundleId: e.bundle_id })}
+          />
+          <input
+            aria-label="应用名"
+            className={fieldCls}
+            placeholder="应用名（open -a 收的那个名字，如 TextEdit）"
+            value={value.name}
+            onChange={(e) => onChange({ ...value, name: e.target.value })}
+          />
+          {value.bundleId && (
+            <>
+              <p className="text-[12px] text-muted">
+                bundle id：{value.bundleId}（打开成功后按它补聚焦，不填就不聚焦）
+              </p>
+              <AppFocusEditor bundleId={value.bundleId} appName={value.name || undefined} />
+            </>
+          )}
+        </div>
       );
     case "runCommand":
       return (
@@ -358,51 +372,11 @@ function ShortcutFields({
   value: Extract<Action, { kind: "shortcut" }>;
   onChange: (a: Action) => void;
 }) {
-  const [rec, setRec] = useState(false);
-  useEffect(() => {
-    if (!rec) return;
-    const onKey = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === "Escape") return setRec(false);
-      // 只按修饰键时先不结算，等真正的键。
-      if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return;
-      const hit = capture(e);
-      if (!hit) return;
-      const mods = (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
-      onChange({ kind: "shortcut", key: hit.key, mods });
-      setRec(false);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [rec, onChange]);
-
+  // 录制与修饰位图与聚焦策略的快捷键共用一个组件（shortcut.ts 同一套键码/位图）。
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <button
-        onClick={() => setRec((v) => !v)}
-        className={`flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[13px] ${
-          rec ? "border-accent bg-surface text-accent" : "border-line hover:bg-raised"
-        }`}
-      >
-        <CornerDownLeft className="h-3.5 w-3.5" aria-hidden />
-        {rec ? "按下组合键…（Esc 取消）" : fmtAction(value)}
-      </button>
-      <div className="flex gap-1">
-        {MODS.map((m) => (
-          <button
-            key={m.bit}
-            aria-pressed={!!(value.mods & m.bit)}
-            title={m.label}
-            onClick={() => onChange({ ...value, mods: value.mods ^ m.bit })}
-            className={`h-7 w-8 rounded-[6px] border text-[13px] ${
-              value.mods & m.bit ? "border-accent bg-surface text-ink" : "border-line text-muted hover:bg-raised"
-            }`}
-          >
-            {m.sym}
-          </button>
-        ))}
-      </div>
-    </div>
+    <ShortcutRec
+      value={{ key: value.key, mods: value.mods }}
+      onChange={(v) => onChange({ kind: "shortcut", ...v })}
+    />
   );
 }
