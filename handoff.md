@@ -2,8 +2,8 @@
 
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
-- 更新时间：2026-12-05
-- 当前版本：**v0.1.25**（S17 独占接管 + powermap、S20 深绿/暖白主题、S19 热点五态），双仓已推（Gitee `origin` / GitHub `github`，含 tag）。
+- 更新时间：2026-12-23
+- 当前版本：**v0.1.26**（S24 BLE 身份与遥测、S25a ATVV 协议纯逻辑层），本地领先远端 12 提交未推（口径：计划完成后统一推）。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 - 2026-12-05 补记：**S17 已落地**——独占优先（先过输入监控权限门）/共享回退（powermap 动态禁绑键）+ 未绑键 kVK/系统键回注 + RepeatGate 连发 + 被占说破。本机 BLE 遥控器 seize 报 0xE00002C1 privilege violation，实际走共享主路；真机手感/连发/电源键仍待用户按一次确认。语音键在 S12 前无原生等价，独占下不动作并日志说破。
 - 2026-12-22 补记（**mygoal 口径：每切片仅本地提交，计划完成后统一提交推送**）：收敛了 12-09 遗留的 S21/S22/S23/S12 主体代码（`e5828b1`，门禁全绿，未推）；补齐 S21「可搜索动作列表弹层」（`KeyMapPanel.tsx` 槽位搜索按钮 + portal 弹层 + Enter 绑首条 + 自定义动作入口，impeccable detect 零告警，门禁全绿）。S16 因本机缺 `~/myllm/herdr`、`~/myllm/t3code` 源码标 `blocked` 沉底。
@@ -11,6 +11,12 @@
 - 2026-12-22 补记三：**S23 已落地**（`bfc106d` + `ee3b200`，本地未推）——位置尺寸记忆、Alt+Shift+P 全局唤起（注册失败只 warn 不挡启动）、贴边圆钮（collapse/expand，`plausible()` 保记忆几何不被 44×44 污染）、`set_visible` 四态收口；「面板专用键位表」按本仓单表架构适配为运行期八键接管（计划文档已标注）。**S12 转 `blocked`（Q7）**：路1 已落地待真机复核，路2 需引 `cpal`（BlackHole 2ch 本机已装）、ATVV/mSBC 与 Q6 HID-only 口径冲突、路3 上游退役——等用户拍板再动依赖。队列同步清掉两条过期 skipped 行（S12/S16 旧「未拍板」记录已被 12-05 拍板取代）。**至此可自主推进的切片全部落地，剩余全是待拍板/缺料项：S16（缺 herdr/t3code 源码）、S12（Q7）、S3b（Q4）、S14/S15（Q5）、Q2（orca 指哪个）。按口径不推送，等拍板收口后统一提交推送。**
 - 2026-12-22 用户拍板五条（Q2/Q4/Q5/Q7 全收口，详见 `docs/plans/待用户确认.md` 尾部）：①**完整对齐 llm-switch code**（Q7=C：引 `btleplug + tokio + cpal`，ATVV/mSBC/路2/电量一起落，S3b 复活）②S16 暂不管 t3 表 ③orca 不管（S11 维持 orca-agent 现状）④先做 macOS（S14/S15 无限期搁置）⑤**真机复核留到最后**统一做。据此队列重排：S24（BLE 地基）/S25（语音全量对齐）/S26（预置表缩范围：herdr+ghostty）。
 - 2026-12-22 补记四：**S24 已落地**（`27c92bc`，v0.1.26，本地未推）——`remote/ble`（macOS btleplug + 非 macOS stub）：扫描白名单、连接读 DIS 型号、绑定落 `ble-bind.json`、电量 60s 轮询（>100 坏值弃、每台一把 GATT 锁、连着不再广播走 `retrieve_peripherals`）、`remote://ble` 事件；Info.plist 补 `NSBluetoothAlwaysUsageDescription`；设备页加电量/绑定行与扫描/连接/断开入口。Q4（电量）随之落地。**真机复核清单（拍板⑤，收尾统一做）**：S17 回注手感/连发/电源键、S23 焦点归还/圆钮外观、S12 路1 端到端、S24 扫描/绑定/电量读数、S25 语音三路（落地后补）。
+- 2026-12-23 补记五（S25a 回写，此前漏记）：**S25a 已落地**（`e358fcd`+`f40d97b`，v0.1.26，本地未推）——`remote/atvv.rs` 纯协议层（caps/控制/ADPCM/帧拼装/平滑/增益/电平/完整性/重采样，11 测全绿；门禁 75 测全绿）+ 档案 `AtvvSpec`（小米两代，1 代松键不主动 MIC_CLOSE 的真机事实）+ gen1 广播名「小米语音遥控器」对齐；`f40d97b` 补 smooth 三点平滑（灌出口前压 ADPCM 台阶噪声，首尾沿用原值不引入边界毛刺，含公式核对单测）。**mSBC 不引**：源仓 6 档案全走 ATVV、`MsbcHid` 声明未用——按实对齐不背死代码。**S25b 待做**：BLE 侧通知订阅与 PCM 流、speech 设备音管道（run_piped 口径）、voice 路2 cpal→BlackHole、VoiceDock 出口/增益 UI。
+- 2026-12-23 补记六（**遥控器模块迁移对比检查**，只读对照未改代码）：逐文件对照 `src-tauri/src/remote/` 与 `~/myllm/llm-switch-code/src-tauri/src/services/remote/`。结论——
+  **鼠标模式（S13）是简化版**，与源仓 8 处差异（按手感影响排序）：①无按住连续移动——源 `spawn_mouse_mover` 按住 180ms 后 10px/帧起步、600ms 翻倍封顶，步长 `remote.mouseStep` 可配（1…100 默认 10）；本仓只在按下边沿注固定 24px（`mode.rs` STEP）②无多方向键/斜向（源 `mouse_dirs` 位掩码，可同时按两个方向）③无 10s 无操作自动回退导航模式（源看门狗）④切入鼠标模式无光标归位主屏中央（源 `mouse_center`）⑤无切模式大字 HUD（源 `modehud`）⑥OK 键：源**松键**左键点（带长按检测 `mouse_ok_long`），本仓按下即点⑦鼠标模式下音量键：源映射为滚轮 ±1，本仓放行走常规映射⑧源按档案持久化鼠标模式（`remote.mouseMode.<id>`），本仓进程级布尔（架构差异，S13 已注明，不算缺陷）。
+  **顺带发现**：⑨本仓 `atvv.rs` 缺 `to_wav`——源 `voice.rs` 的 ATVV 路靠它转 WAV 送转写，S25b 接 PCM 流时要一并补⑩源有 `applist.rs`（已安装应用清单+图标+原生「浏览…」，命令 `remote_apps/remote_app_icon/remote_app_pick`），本仓无对应且任何切片未覆盖⑪源有 `ime.rs`（输入法枚举/切换，语音路2 用），S25b 做路2 时会需要。
+  **核对无问题**：`atvv.rs` 协议层两侧函数集几乎一致（S25a 口径成立，仅缺 `to_wav`）；`msbc.rs`（源 6 档案未用）与 `platform.rs`（拍板④ macOS-only）属合理不迁；其余源文件在本仓均有对应实现（hid/profile/perms/powermap/voice/speech/macros/quickpanel/front/axfocus/ble 等）。
+  **待用户拍板**：鼠标模式 ①–⑦ 是否对齐（建议新切片 S13b）；⑩⑪ 归 S25b 顺带或另起切片。
 
 ## 已落地
 
