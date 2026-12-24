@@ -7,6 +7,8 @@
 use crate::remote::actions::Action;
 use crate::remote::mapping;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl,
     WebviewWindowBuilder,
@@ -258,7 +260,24 @@ pub fn visible(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+/// 自动隐藏看门狗代际：每次 show 加一，旧定时器发现代际变了就不动刚重显的面板。
+static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
+
 pub fn show(app: &AppHandle) {
+    // 自动隐藏看门狗（S29）：0 = 不自动隐藏；秒数读 hotkeys.json。
+    if let Some(dir) = mapping::dir() {
+        let sec = crate::remote::hotkeys::load(&dir).autohide_sec;
+        if sec > 0 {
+            let gen = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(sec));
+                if HIDE_GEN.load(Ordering::SeqCst) == gen && visible(&app) {
+                    hide(&app);
+                }
+            });
+        }
+    }
     let app = app.clone();
     // 只认合理几何：坏档当没有记忆，用默认尺寸起窗。
     let saved = load_geom().filter(|g| g.plausible());

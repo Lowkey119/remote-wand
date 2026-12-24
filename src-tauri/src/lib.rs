@@ -7,7 +7,6 @@ pub mod remote;
 
 use remote::{RemoteState, RemoteStatus};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 #[tauri::command]
 fn ping() -> String {
@@ -394,6 +393,22 @@ fn remote_app_focus_set(def: remote::appfocus::AppFocusProfile) -> Result<bool, 
     remote::appfocus::set(&dir, def)
 }
 
+/// 遥控器全局快捷键与自动隐藏（S29）：读 / 存并重注册。
+#[tauri::command]
+fn remote_hotkeys_get() -> Result<remote::hotkeys::HotkeySettings, String> {
+    let dir = remote::mapping::dir().ok_or("拿不到配置目录")?;
+    Ok(remote::hotkeys::load(&dir))
+}
+
+#[tauri::command]
+fn remote_hotkeys_set(
+    settings: remote::hotkeys::HotkeySettings,
+    app: tauri::AppHandle,
+    voice: tauri::State<'_, std::sync::Arc<remote::voice::VoiceChannel>>,
+) -> Result<remote::hotkeys::HotkeySettings, String> {
+    remote::hotkeys::apply(&app, voice.inner(), settings)
+}
+
 /* ── BLE 身份与遥测（S24，Q7=C 全量对齐）：型号/电量/绑定；按键主路仍走 hid。 ── */
 #[tauri::command]
 fn remote_ble_info(
@@ -489,6 +504,8 @@ pub fn run() {
             remote_app_pick,
             remote_app_focus_get,
             remote_app_focus_set,
+            remote_hotkeys_get,
+            remote_hotkeys_set,
             remote_ble_info,
             remote_scan,
             remote_connect,
@@ -508,23 +525,15 @@ pub fn run() {
             // 前台一换就换表（计划必做 2）：先读一次当前前台，别让页面开局空白。
             state.apply_front(remote::front::frontmost(), Some(&handle));
             remote::front::watch(move |front| state.apply_front(front, Some(&handle)));
-            // 快速面板全局快捷键（S23）：默认 Alt+Shift+P，口径对齐 llm-switch promptfloat。
-            // 注册失败只说破不挡启动——组合键可能被别家工具占着，遥控器八键照常能唤起。
-            if let Ok(sc) = "alt+shift+p".parse::<tauri_plugin_global_shortcut::Shortcut>() {
-                // handle 已被 watch 的闭包移走，这里另取一份给快捷键回调用。
-                let h = app.handle().clone();
-                let gs = app.global_shortcut();
-                let registered = gs
-                    .on_shortcut(sc, move |_app, _sc, event| {
-                        if matches!(event.state, tauri_plugin_global_shortcut::ShortcutState::Pressed) {
-                            remote::quickpanel::set_visible(&h, "toggle");
-                        }
-                    })
-                    .and_then(|_| gs.register(sc));
-                match registered {
-                    Ok(_) => tracing::info!(target: "remote::quickpanel", "全局快捷键已注册：Alt+Shift+P 唤起/收起快速面板"),
-                    Err(e) => tracing::warn!(target: "remote::quickpanel", "全局快捷键注册失败（可能被占用）：{e}"),
-                }
+            // 全局快捷键（S29）：三个可自定义（面板/鼠标/语音），读 hotkeys.json；
+            // 注册失败只 warn 不挡启动——组合可能被别的工具占用，遥控器八键照常用。
+            let voice = app
+                .state::<std::sync::Arc<remote::voice::VoiceChannel>>()
+                .inner()
+                .clone();
+            let hs = remote::hotkeys::load(&remote::mapping::dir().unwrap_or_default());
+            if let Err(e) = remote::hotkeys::register_all(app.handle(), &voice, &hs) {
+                tracing::warn!(target: "remote::hotkeys", "全局快捷键注册失败（可能被占用）：{e}");
             }
             Ok(())
         })

@@ -19,6 +19,7 @@ pub mod cli;
 pub mod front;
 pub mod herdr;
 pub mod hid;
+pub mod hotkeys;
 #[cfg(target_os = "macos")]
 pub mod ime;
 #[cfg(not(target_os = "macos"))]

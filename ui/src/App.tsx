@@ -37,6 +37,13 @@ type MappingFile = { raw: string; path: string; exists: boolean };
 type FrontTable = { front: string | null; bundle: string | null; table: string };
 type Timing = { doubleMs: number; longMs: number };
 type Scheme = { name: string; path: string; keys: number | null };
+/** 遥控器全局快捷键与自动隐藏（S29）：形状与后端 `remote::hotkeys` 一一对应。 */
+type RemoteHotkeys = { panel: string; mouse: string; voice: string; autohideSec: number };
+const HOTKEY_ROWS = [
+  ["panel", "快速面板显隐"],
+  ["mouse", "鼠标模式切换"],
+  ["voice", "语音按住说话"],
+] as const;
 /** BLE 身份与遥测（S24）：形状与后端 `remote::ble` 一一对应。 */
 type BleDevice = {
   id: string;
@@ -94,6 +101,18 @@ export default function App() {
   const flashTimer = useRef(0);
   const [timing, setTiming] = useState<Timing | null>(null);
   const [mouseStep, setMouseStep] = useState<number | null>(null);
+  const [hotkeys, setHotkeys] = useState<RemoteHotkeys | null>(null);
+  const commitHotkeys = useCallback(() => {
+    if (!hotkeys) return;
+    invoke<RemoteHotkeys>("remote_hotkeys_set", { settings: hotkeys })
+      .then(setHotkeys)
+      .catch((e) => setNotice({ kind: "bad", text: `快捷键保存失败：${e}` }));
+  }, [hotkeys]);
+  useEffect(() => {
+    invoke<RemoteHotkeys>("remote_hotkeys_get")
+      .then(setHotkeys)
+      .catch((e) => setNotice({ kind: "bad", text: `快捷键读取失败：${e}` }));
+  }, []);
   const [schemes, setSchemes] = useState<Scheme[]>([]);
   const [schemeName, setSchemeName] = useState("");
   const [macros, setMacros] = useState<Macro[]>([]);
@@ -750,6 +769,57 @@ export default function App() {
               <Section title="语音" sub="按住遥控器语音键开麦：系统转写注入输入框，或经虚拟声卡透传给输入法；语音键是专用键，不参与映射">
                 <div className="max-w-[460px]">
                   <VoiceDock onNotice={setNotice} />
+                </div>
+              </Section>
+            </div>
+            <div className="md:col-span-2">
+              <Section
+                title="遥控器设置"
+                sub="三个可自定义全局快捷键 + 快速面板自动隐藏；回车或失焦即提交，组合被占用时后端回人话错并保留旧键"
+              >
+                <div className="flex max-w-[560px] flex-col gap-2">
+                  {HOTKEY_ROWS.map(([key, label]) => (
+                    <div
+                      key={key}
+                      className="flex items-center gap-3 rounded-[6px] border border-line bg-surface px-3 py-2 text-[12px]"
+                    >
+                      <span className="w-28 shrink-0">{label}</span>
+                      <input
+                        aria-label={label}
+                        className="min-w-0 flex-1 rounded-[6px] border border-line bg-canvas px-2 py-1 text-ink focus:border-accent"
+                        value={hotkeys?.[key] ?? ""}
+                        onChange={(e) =>
+                          setHotkeys((h) => (h ? { ...h, [key]: e.target.value } : h))
+                        }
+                        onBlur={() => void commitHotkeys()}
+                        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                      />
+                    </div>
+                  ))}
+                  <div className="flex items-center gap-3 rounded-[6px] border border-line bg-surface px-3 py-2 text-[12px]">
+                    <span className="w-28 shrink-0">面板自动隐藏</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={300}
+                      aria-label="面板自动隐藏"
+                      className="w-20 rounded-[6px] border border-line bg-canvas px-2 py-1 text-ink focus:border-accent"
+                      value={hotkeys?.autohideSec ?? ""}
+                      onChange={(e) =>
+                        setHotkeys((h) =>
+                          h
+                            ? {
+                                ...h,
+                                autohideSec: e.target.value === "" ? 0 : Number(e.target.value),
+                              }
+                            : h,
+                        )
+                      }
+                      onBlur={() => void commitHotkeys()}
+                      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                    />
+                    <span className="text-faint">秒（0 = 不自动隐藏，上限 300）</span>
+                  </div>
                 </div>
               </Section>
             </div>
