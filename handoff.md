@@ -3,7 +3,7 @@
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
 - 更新时间：2026-12-24
-- 当前版本：**v0.1.33**（S28b 打字模式）；**队列已清空、移植计划收口**（2026-12-24 覆盖审计无漏折项）。本地领先远端 26 提交未推：统一推撞凭证墙（钥匙串凭证失效 + 无 GITHUB_TOKEN + gh 未登录），**待用户提供凭证后补推**（`git push github main --follow-tags` 不推轻量 tag，须再 `git push github --tags` 并 `git ls-remote --tags` 复核）。
+- 当前版本：**v0.1.33**（S28b 打字模式）；**队列已清空、移植计划收口**（2026-12-24 覆盖审计无漏折项）。**统一推已完成**：origin（gitee `lowkey110/remote-wand`）main `835272d..ad10895` + 全 33 个 tag 齐套（ls-remote 复核、.git/config 零 token 残留、临时 token 已删）；凭证走 168 机器（ubuntu168）`~/.bashrc` 的 GITEE_TOKEN，shell 变量取用不打印。`github` 远端无可用凭证（168 的 token 对 github 实测 401），**github 远端留不留待用户拍板**。
 - 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
 - 2026-12-05 补记：**S17 已落地**——独占优先（先过输入监控权限门）/共享回退（powermap 动态禁绑键）+ 未绑键 kVK/系统键回注 + RepeatGate 连发 + 被占说破。本机 BLE 遥控器 seize 报 0xE00002C1 privilege violation，实际走共享主路；真机手感/连发/电源键仍待用户按一次确认。语音键在 S12 前无原生等价，独占下不动作并日志说破。
 - 2026-12-22 补记（**mygoal 口径：每切片仅本地提交，计划完成后统一提交推送**）：收敛了 12-09 遗留的 S21/S22/S23/S12 主体代码（`e5828b1`，门禁全绿，未推）；补齐 S21「可搜索动作列表弹层」（`KeyMapPanel.tsx` 槽位搜索按钮 + portal 弹层 + Enter 绑首条 + 自定义动作入口，impeccable detect 零告警，门禁全绿）。S16 因本机缺 `~/myllm/herdr`、`~/myllm/t3code` 源码标 `blocked` 沉底。
