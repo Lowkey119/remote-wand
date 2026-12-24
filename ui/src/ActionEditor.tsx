@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { AppFocusEditor } from "./AppFocusEditor";
 import { AppPicker } from "./AppPicker";
-import { ShortcutRec } from "./ShortcutRec";
+import { ShortcutEditor } from "./ShortcutEditor";
 import {
   DEEP_METHODS,
   KINDS,
@@ -148,7 +148,7 @@ function Fields({
 }) {
   switch (value.kind) {
     case "shortcut":
-      return <ShortcutFields key={value.key} value={value} onChange={onChange} />;
+      return <ShortcutEditor key={value.key} value={value} onChange={onChange} />;
     case "text":
       return (
         <textarea
@@ -361,22 +361,5 @@ function ParamsField({
       />
       {bad && <span className="text-[11px] text-bad">这段 JSON 还不对，保存时后端会拒。</span>}
     </label>
-  );
-}
-
-/** 快捷键录制：点一下开始，按到的组合当场写回；Esc 取消。 */
-function ShortcutFields({
-  value,
-  onChange,
-}: {
-  value: Extract<Action, { kind: "shortcut" }>;
-  onChange: (a: Action) => void;
-}) {
-  // 录制与修饰位图与聚焦策略的快捷键共用一个组件（shortcut.ts 同一套键码/位图）。
-  return (
-    <ShortcutRec
-      value={{ key: value.key, mods: value.mods }}
-      onChange={(v) => onChange({ kind: "shortcut", ...v })}
-    />
   );
 }

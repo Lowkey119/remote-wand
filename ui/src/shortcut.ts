@@ -38,6 +38,8 @@ const TABLE: [string, number, string][] = [
   ["End", 119, "End"], ["PageDown", 121, "PageDown"], ["Numpad0", 82, "0⌦"],
   ["Numpad1", 83, "1⌦"], ["Numpad2", 84, "2⌦"], ["Numpad3", 85, "3⌦"],
   ["NumpadEnter", 76, "⌤"],
+  // 媒体键（Fn 预设的音量±/静音芯片）：物理键盘的同名 code 也能录到。
+  ["VolumeUp", 72, "音量加"], ["VolumeDown", 73, "音量减"], ["Mute", 74, "静音"],
 ];
 
 const BY_CODE = new Map(TABLE.map(([code, kvk, name]) => [code, { kvk, name }]));

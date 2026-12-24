@@ -88,6 +88,16 @@ fn post(key: u16, down: bool, flags: CGEventFlags, modifier: bool) -> Result<(),
 /// 发一个键（可带修饰）。**必须在主线程调用**（见 `inject/mod.rs` 主线程铁律）。
 pub fn inject_key(key: u16, mods: u8) -> Result<(), String> {
     require_trusted()?;
+    // 媒体键（音量±/静音，kVK 72/73/74）：CGEvent 直接发不可靠，走 systemDefined 通道
+    // （与 `Injection::SystemKey` 同一条路，S13b 音量键已在用）。修饰位对系统媒体键无效，忽略。
+    if let Some(kind) = match key {
+        72 => Some(0u8),
+        73 => Some(1),
+        74 => Some(2),
+        _ => None,
+    } {
+        return system_key(kind);
+    }
     let flags = mods_to_flags(mods);
     if let Some(modifier) = modifier_flag(key) {
         // 单修饰键 = FlagsChanged 按下再松开，flag 只带它自己。
