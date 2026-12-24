@@ -35,6 +35,7 @@ pub mod perms;
 pub mod powermap;
 pub mod presets;
 pub mod profile;
+pub mod prompt;
 pub mod quickpanel;
 #[cfg(target_os = "macos")]
 pub mod speech;

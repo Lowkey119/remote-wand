@@ -325,6 +325,47 @@ fn emit_typing(app: &AppHandle, key: &str) {
     }
 }
 
+/// 面板文字注入（S30 补迁）：先记历史、收窗、把焦点交还目标、等回前台再注——
+/// 源仓口径：不收窗粘贴会落进面板自己；replace 先全选再注（整段替换）。
+pub fn run_text(app: &AppHandle, text: &str) -> Result<(), String> {
+    let dir = mapping::dir().ok_or("拿不到配置目录")?;
+    crate::remote::prompt::note_recent(&dir, text);
+    let mode = crate::remote::prompt::load(&dir).mode;
+    hide(app);
+    let pid = TARGET
+        .lock()
+        .map(|t| t.as_ref().map(|(_, p)| *p))
+        .ok()
+        .flatten();
+    let Some(pid) = pid else {
+        return Err("没有可注入的目标 App（从别的 App 里唤起面板）".into());
+    };
+    activate_target();
+    if !wait_front(pid, 800) {
+        return Err("目标 App 没在时限内回到前台，注入中止".into());
+    }
+    if mode == "replace" {
+        inject::send(app, Injection::Key { key: 0, mods: 8 }); // ⌘A 全选
+    }
+    inject::send(app, Injection::Text(text.into()));
+    Ok(())
+}
+
+/// 等目标 App 回前台（源仓等满 1200ms 才注；本仓 800ms 够交还焦点）。
+fn wait_front(pid: i32, timeout_ms: u64) -> bool {
+    let mut waited = 0;
+    loop {
+        if front::frontmost().map(|f| f.pid) == Some(pid) {
+            return true;
+        }
+        if waited >= timeout_ms {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        waited += 50;
+    }
+}
+
 /// 注入一个字符/组合到目标 App：先激活（防本地点击抢回焦点），等切焦落定再发。
 pub fn type_inject(app: &AppHandle, input: TypeIn) {
     activate_target();
@@ -356,6 +397,15 @@ fn activate_target() {}
 static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
 
 pub fn show(app: &AppHandle) {
+    // 注入目标缓存（S30）：显窗时前台还是调用方 App（set_focus 在主线程延后），
+    // 记下来供 run/打字归还焦点注入；前台已经是自己（面板正开着）就保留旧值。
+    if let Some(f) = front::frontmost() {
+        if f.pid != std::process::id() as i32 {
+            if let Ok(mut t) = TARGET.lock() {
+                *t = Some((f.bundle_id, f.pid));
+            }
+        }
+    }
     // 自动隐藏看门狗（S29）：0 = 不自动隐藏；秒数读 hotkeys.json。
     if let Some(dir) = mapping::dir() {
         let sec = crate::remote::hotkeys::load(&dir).autohide_sec;

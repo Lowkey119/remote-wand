@@ -179,7 +179,23 @@ fn remote_macro_reorder(ids: Vec<String>) -> Result<(), String> {
 /* ── 快速面板（S23）：配置整份读写 + 条目执行 + 浮窗显隐。 ── */
 #[tauri::command]
 fn remote_quickpanel_get() -> remote::quickpanel::QpConfig {
-    remote::quickpanel::load()
+    let mut cfg = remote::quickpanel::load();
+    // prompts 页签运行期回显（S30）：内容 = 最近提示词历史（新在前）。
+    if let Some(dir) = remote::mapping::dir() {
+        let recent = remote::prompt::load(&dir).recent;
+        for tab in &mut cfg.tabs {
+            if tab.tab_type == "prompts" {
+                tab.items = recent
+                    .iter()
+                    .map(|t| remote::quickpanel::QpItem {
+                        t: t.clone(),
+                        ..Default::default()
+                    })
+                    .collect();
+            }
+        }
+    }
+    cfg
 }
 
 #[tauri::command]
@@ -228,7 +244,7 @@ fn remote_quickpanel_run(app: AppHandle, tab: String, index: usize) -> Result<()
         remote::quickpanel::find(&cfg, &tab, index).ok_or("这条面板内容已经不在了，重新选一条")?;
     match item.kind() {
         remote::quickpanel::ItemKind::Text => {
-            remote::inject::send(&app, Injection::Text(item.t.clone()));
+            remote::quickpanel::run_text(&app, &item.t)?;
         }
         remote::quickpanel::ItemKind::Macro => {
             let id = item.macro_ref.clone().ok_or("动作引用丢了")?;
@@ -424,6 +440,23 @@ fn remote_type_inject(
     Ok(())
 }
 
+/// 提示词注入方式与最近历史（S30）：读 / 改注入方式。
+#[tauri::command]
+fn remote_prompt_get() -> Result<remote::prompt::PromptStore, String> {
+    let dir = remote::mapping::dir().ok_or("拿不到配置目录")?;
+    Ok(remote::prompt::load(&dir))
+}
+
+#[tauri::command]
+fn remote_prompt_set(mode: String) -> Result<remote::prompt::PromptStore, String> {
+    let dir = remote::mapping::dir().ok_or("拿不到配置目录")?;
+    let mut s = remote::prompt::load(&dir);
+    s.mode = mode;
+    s.normalize()?;
+    remote::prompt::save(&dir, &s)?;
+    Ok(s)
+}
+
 /* ── BLE 身份与遥测（S24，Q7=C 全量对齐）：型号/电量/绑定；按键主路仍走 hid。 ── */
 #[tauri::command]
 fn remote_ble_info(
@@ -523,6 +556,8 @@ pub fn run() {
             remote_hotkeys_set,
             remote_typing_exit,
             remote_type_inject,
+            remote_prompt_get,
+            remote_prompt_set,
             remote_ble_info,
             remote_scan,
             remote_connect,

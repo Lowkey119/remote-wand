@@ -103,6 +103,7 @@ export default function App() {
   const [timing, setTiming] = useState<Timing | null>(null);
   const [mouseStep, setMouseStep] = useState<number | null>(null);
   const [hotkeys, setHotkeys] = useState<RemoteHotkeys | null>(null);
+  const [promptMode, setPromptMode] = useState<string | null>(null);
   const commitHotkeys = useCallback(() => {
     if (!hotkeys) return;
     invoke<RemoteHotkeys>("remote_hotkeys_set", { settings: hotkeys })
@@ -113,6 +114,9 @@ export default function App() {
     invoke<RemoteHotkeys>("remote_hotkeys_get")
       .then(setHotkeys)
       .catch((e) => setNotice({ kind: "bad", text: `快捷键读取失败：${e}` }));
+    invoke<{ mode: string }>("remote_prompt_get")
+      .then((s) => setPromptMode(s.mode))
+      .catch((e) => setNotice({ kind: "bad", text: `注入方式读取失败：${e}` }));
   }, []);
   const [schemes, setSchemes] = useState<Scheme[]>([]);
   const [schemeName, setSchemeName] = useState("");
@@ -820,6 +824,23 @@ export default function App() {
                       onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                     />
                     <span className="text-faint">秒（0 = 不自动隐藏，上限 300）</span>
+                  </div>
+                  <div className="flex items-center gap-3 rounded-[6px] border border-line bg-surface px-3 py-2 text-[12px]">
+                    <span className="w-28 shrink-0">注入方式</span>
+                    <select
+                      aria-label="注入方式"
+                      className="rounded-[6px] border border-line bg-canvas px-2 py-1 text-[12px] focus:border-accent"
+                      value={promptMode ?? "insert"}
+                      onChange={(e) =>
+                        void invoke<{ mode: string }>("remote_prompt_set", { mode: e.target.value })
+                          .then((s) => setPromptMode(s.mode))
+                          .catch((e) => setNotice({ kind: "bad", text: `注入方式保存失败：${e}` }))
+                      }
+                    >
+                      <option value="insert">光标处插入</option>
+                      <option value="replace">整段替换</option>
+                    </select>
+                    <span className="text-faint">整段替换 = 先全选再注入；提示词历史在面板 prompts 页签回显</span>
                   </div>
                 </div>
               </Section>
