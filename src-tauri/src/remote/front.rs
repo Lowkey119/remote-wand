@@ -15,6 +15,8 @@ use serde::Serialize;
 pub struct FrontApp {
     pub bundle_id: String,
     pub name: String,
+    /// 进程号：打字模式靠它判「前台是不是自己」与重新激活目标 App。
+    pub pid: i32,
 }
 
 #[cfg(target_os = "macos")]
@@ -78,7 +80,11 @@ fn read(app: Option<&objc2_app_kit::NSRunningApplication>) -> Option<FrontApp> {
         .localizedName()
         .map(|n| n.to_string())
         .unwrap_or_else(|| bundle_id.clone());
-    Some(FrontApp { bundle_id, name })
+    Some(FrontApp {
+        bundle_id,
+        name,
+        pid: app.processIdentifier(),
+    })
 }
 
 #[cfg(test)]

@@ -26,6 +26,9 @@ pub struct HotkeySettings {
     pub mouse: String,
     /// 语音按住说话（按下开麦、松开收尾）。
     pub voice: String,
+    /// 打字模式（S28b：浮窗切虚拟键盘，八键导航 + OK 注入）。
+    #[serde(default = "default_typing")]
+    pub typing: String,
     /// 快速面板无操作自动隐藏秒数（0 = 不隐藏）。
     #[serde(default = "default_autohide")]
     pub autohide_sec: u64,
@@ -35,12 +38,17 @@ fn default_autohide() -> u64 {
     10
 }
 
+fn default_typing() -> String {
+    "Alt+Shift+K".into()
+}
+
 impl Default for HotkeySettings {
     fn default() -> Self {
         Self {
             panel: "Alt+Shift+P".into(),
             mouse: "Alt+Shift+M".into(),
             voice: "Alt+Shift+V".into(),
+            typing: default_typing(),
             autohide_sec: 10,
         }
     }
@@ -56,6 +64,7 @@ impl HotkeySettings {
             ("快速面板", &self.panel),
             ("鼠标模式", &self.mouse),
             ("语音", &self.voice),
+            ("打字模式", &self.typing),
         ] {
             spec.parse::<Shortcut>()
                 .map_err(|e| format!("{name}快捷键解不开（{spec}）：{e}"))?;
@@ -161,6 +170,23 @@ pub fn register_all(
     })?;
     remember(sc);
 
+    // 打字模式（S28b 拍板 B）：浮窗切虚拟键盘；没有注入目标时 enter 回错，只说破不挡。
+    let h = app.clone();
+    let sc = s
+        .typing
+        .parse::<Shortcut>()
+        .map_err(|e| format!("打字快捷键：{e}"))?;
+    gs.on_shortcut(sc, move |_app, _sc, ev| {
+        if matches!(ev.state, ShortcutState::Pressed) {
+            if let Err(e) = crate::remote::quickpanel::enter_typing(&h) {
+                tracing::warn!(target: "remote::hotkeys", "打字模式进入失败：{e}");
+            }
+        }
+    })
+    .and_then(|_| gs.register(sc))
+    .map_err(|e| format!("打字快捷键注册失败：{e}"))?;
+    remember(sc);
+
     Ok(())
 }
 
@@ -193,11 +219,13 @@ mod tests {
         let raw = serde_json::to_string(&HotkeySettings::default()).unwrap();
         assert!(raw.contains(r#""autohideSec":10"#), "{raw}");
         assert!(raw.contains(r#""panel":"Alt+Shift+P""#), "{raw}");
+        assert!(raw.contains(r#""typing":"Alt+Shift+K""#), "{raw}");
         let back: HotkeySettings = serde_json::from_str(
             r#"{"panel":"Alt+Shift+P","mouse":"Alt+Shift+M","voice":"Alt+Shift+V"}"#,
         )
         .unwrap();
         assert_eq!(back.autohide_sec, 10, "缺 autohideSec 回默认 10");
+        assert_eq!(back.typing, "Alt+Shift+K", "老档缺 typing 回默认");
     }
 
     #[test]

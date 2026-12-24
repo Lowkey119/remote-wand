@@ -409,6 +409,21 @@ fn remote_hotkeys_set(
     remote::hotkeys::apply(&app, voice.inner(), settings)
 }
 
+/// 打字模式（S28b 拍板 B）：退出收回焦点 / 注入一个字符或组合。
+#[tauri::command]
+fn remote_typing_exit(app: tauri::AppHandle) {
+    remote::quickpanel::exit_typing(&app);
+}
+
+#[tauri::command]
+fn remote_type_inject(
+    input: remote::quickpanel::TypeIn,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    remote::quickpanel::type_inject(&app, input);
+    Ok(())
+}
+
 /* ── BLE 身份与遥测（S24，Q7=C 全量对齐）：型号/电量/绑定；按键主路仍走 hid。 ── */
 #[tauri::command]
 fn remote_ble_info(
@@ -506,6 +521,8 @@ pub fn run() {
             remote_app_focus_set,
             remote_hotkeys_get,
             remote_hotkeys_set,
+            remote_typing_exit,
+            remote_type_inject,
             remote_ble_info,
             remote_scan,
             remote_connect,

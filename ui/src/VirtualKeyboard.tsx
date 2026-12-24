@@ -9,16 +9,16 @@
 import { Hand } from "lucide-react";
 
 /** ⇧ 双字符键（美区布局）：小字副字符在上、主字符在下。 */
-const SHIFT_LABEL: Record<number, string> = {
+export const SHIFT_LABEL: Record<number, string> = {
   50: "~", 18: "!", 19: "@", 20: "#", 21: "$", 23: "%", 22: "^", 26: "&", 28: "*", 25: "(", 29: ")", 27: "_", 24: "+",
   33: "{", 30: "}", 42: "|", 41: ":", 39: '"', 43: "<", 47: ">", 44: "?",
 };
 
 /** 虚拟键盘键位：mod = 修饰键（mods 位）；否则主键（kVK）。 */
-type KKey = { label: string; key: number; mod?: number };
+export type KKey = { label: string; key: number; mod?: number };
 
 /** 落位键 = 键位 + 网格坐标（子列 c、行 r、宽 span、高 rowspan）。 */
-type Placed = KKey & { c: number; r: number; s?: number; rs?: number };
+export type Placed = KKey & { c: number; r: number; s?: number; rs?: number };
 
 const P = (label: string, key: number, c: number, r: number, s = 4, rs?: number, mod?: number): Placed => ({
   label, key, c, r, s, rs, mod,
@@ -52,7 +52,7 @@ const Z_ROW: Placed[] = [
  * 底部修饰行（macOS）：⌃⌥⌘ Space ⌘⌥。源仓两端各有一颗 fn——本仓无 fn 位不上，
  * Space 加宽（10 子列宽）把整行 c0..c59 填满，不留死键。
  */
-const BOTTOM_ROW: Placed[] = [
+export const BOTTOM_ROW: Placed[] = [
   P("⌃", 59, 0, 6, 4, undefined, 1),
   P("⌥", 58, 4, 6, 4, undefined, 4),
   P("⌘", 55, 8, 6, 4, undefined, 8),
@@ -67,7 +67,7 @@ const BOTTOM_ROW: Placed[] = [
  * 行 2-6 主键区 ‖ 导航簇（行 2-3）+ 倒 T（行 5-6）‖ 小键盘（行 2-6 通高，+ 与 ⏎ 跨两行）。
  * 列坐标单位 = 子列（1 键宽 = 4）；主键区 0-59，导航簇 64-75，小键盘 80-95。
  */
-const KEYS: Placed[] = [
+export const KEYS: Placed[] = [
   // F 区（组间 gap 半键，F12 右缘对齐退格键右缘 c60）
   P("Esc", 53, 0, 1),
   P("F1", 122, 8, 1), P("F2", 120, 12, 1), P("F3", 99, 16, 1), P("F4", 118, 20, 1),
@@ -103,6 +103,7 @@ export function VirtualKeyboard({
   onMod,
   onMain,
   onCommit,
+  cursor = null,
   className = "",
 }: {
   mods: number;
@@ -110,6 +111,8 @@ export function VirtualKeyboard({
   onMod: (bit: number) => void;
   onMain: (kvk: number) => void;
   onCommit?: () => void;
+  /** 打字模式导航光标（kVK）：青描边加粗，与点亮态区分。 */
+  cursor?: number | null;
   className?: string;
 }) {
   const keys = [...KEYS, ...BOTTOM_ROW];
@@ -134,7 +137,9 @@ export function VirtualKeyboard({
               className={`m-[3px] flex min-w-0 flex-col items-center justify-center rounded border px-1 text-sm leading-none tabular-nums transition-colors ${
                 on
                   ? "border-accent bg-accent/15 font-bold text-ink"
-                  : "border-line bg-surface text-muted hover:border-accent hover:text-ink"
+                  : cursor === k.key
+                    ? "border-accent font-bold text-ink ring-1 ring-accent"
+                    : "border-line bg-surface text-muted hover:border-accent hover:text-ink"
               }`}
             >
               {SHIFT_LABEL[k.key] ? (

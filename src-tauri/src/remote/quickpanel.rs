@@ -5,12 +5,15 @@
 //! 半份配置会让面板整个空掉，比不保存糟得多。
 
 use crate::remote::actions::Action;
+use crate::remote::front;
+use crate::remote::inject::{self, Injection};
 use crate::remote::mapping;
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl,
     WebviewWindowBuilder,
 };
 
@@ -259,6 +262,95 @@ pub fn visible(app: &AppHandle) -> bool {
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false)
 }
+
+/* ── 打字模式（S28b，拍板 B：复用快速面板浮窗）────────────────────────────
+ * 面板显窗即抢焦点（S23 口径），而 CGEvent/IME 上屏跟焦点窗走——所以打字模式里
+ * 面板必须让出焦点：进入时把焦点交还给唤起前的 App，八键改走事件路由（hid 不再
+ * 注原键），OK 注入高亮键；退出时收回焦点恢复板面导航。
+ * 注入目标 = 进入时（面板未抢焦点前）的前台 App；本地点击浮窗会抢回焦点，
+ * 故每次注入前重新激活目标。
+ */
+static TYPING: AtomicBool = AtomicBool::new(false);
+static TARGET: Mutex<Option<(String, i32)>> = Mutex::new(None);
+
+/// 打字模式是否开着。
+pub fn typing() -> bool {
+    TYPING.load(Ordering::SeqCst)
+}
+
+/// 一次注入载荷：文字走 IME 上屏；带 ctrl/alt/cmd 的组合走键码+修饰位。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TypeIn {
+    Text { text: String },
+    Key { key: u16, mods: u8 },
+}
+
+/// 进入打字模式：先记注入目标（此刻前台还是调用方 App），再显窗、让焦点、切视图。
+pub fn enter_typing(app: &AppHandle) -> Result<(), String> {
+    if let Some(f) = front::frontmost() {
+        if f.pid != std::process::id() as i32 {
+            if let Ok(mut t) = TARGET.lock() {
+                *t = Some((f.bundle_id, f.pid));
+            }
+        }
+    }
+    if TARGET.lock().map(|t| t.is_none()).unwrap_or(true) {
+        return Err("没有可注入的目标 App（从别的 App 里按快捷键进入）".into());
+    }
+    TYPING.store(true, Ordering::SeqCst);
+    show(app);
+    activate_target();
+    emit_typing(app, "on");
+    Ok(())
+}
+
+/// 退出打字模式：收回焦点恢复板面导航。
+pub fn exit_typing(app: &AppHandle) {
+    TYPING.store(false, Ordering::SeqCst);
+    emit_typing(app, "off");
+    if let Some(w) = app.get_webview_window(WINDOW_LABEL) {
+        let _ = w.set_focus();
+    }
+}
+
+/// 打字模式下 hid 的八键分流入口（方向/确认转事件给浮窗）。
+pub fn typing_key(app: &AppHandle, key: &str) {
+    emit_typing(app, key);
+}
+
+fn emit_typing(app: &AppHandle, key: &str) {
+    if let Some(w) = app.get_webview_window(WINDOW_LABEL) {
+        let _ = w.emit("remote://typing", key);
+    }
+}
+
+/// 注入一个字符/组合到目标 App：先激活（防本地点击抢回焦点），等切焦落定再发。
+pub fn type_inject(app: &AppHandle, input: TypeIn) {
+    activate_target();
+    std::thread::sleep(Duration::from_millis(30));
+    let injection = match input {
+        TypeIn::Text { text } => Injection::Text(text),
+        TypeIn::Key { key, mods } => Injection::Key { key, mods },
+    };
+    inject::send(app, injection);
+}
+
+/// 重新激活注入目标（macOS）：按进入时记下的 pid 找活着的进程。
+#[cfg(target_os = "macos")]
+fn activate_target() {
+    let Ok(t) = TARGET.lock() else { return };
+    let Some((_, pid)) = t.as_ref() else { return };
+    let Some(app) =
+        objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(*pid)
+    else {
+        return;
+    };
+    app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions(0));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn activate_target() {}
 
 /// 自动隐藏看门狗代际：每次 show 加一，旧定时器发现代际变了就不动刚重显的面板。
 static HIDE_GEN: AtomicU64 = AtomicU64::new(0);

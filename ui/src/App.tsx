@@ -38,11 +38,12 @@ type FrontTable = { front: string | null; bundle: string | null; table: string }
 type Timing = { doubleMs: number; longMs: number };
 type Scheme = { name: string; path: string; keys: number | null };
 /** 遥控器全局快捷键与自动隐藏（S29）：形状与后端 `remote::hotkeys` 一一对应。 */
-type RemoteHotkeys = { panel: string; mouse: string; voice: string; autohideSec: number };
+type RemoteHotkeys = { panel: string; mouse: string; voice: string; typing: string; autohideSec: number };
 const HOTKEY_ROWS = [
   ["panel", "快速面板显隐"],
   ["mouse", "鼠标模式切换"],
   ["voice", "语音按住说话"],
+  ["typing", "打字模式"],
 ] as const;
 /** BLE 身份与遥测（S24）：形状与后端 `remote::ble` 一一对应。 */
 type BleDevice = {

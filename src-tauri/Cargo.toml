@@ -1,6 +1,6 @@
 [package]
 name = "remote-wand"
-version = "0.1.32"
+version = "0.1.33"
 edition = "2021"
 description = "蓝牙遥控器驱动的编码代理指挥器"
 
@@ -47,6 +47,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std",
   "NSWorkspace",
   "NSRunningApplication",
+  # 打字模式（S28b）：注入前重新激活目标 App 要按 pid 找进程。
+  "libc",
   "NSScreen",
   # S27 App 绑定：图标出 PNG（NSBitmapImageRep，结构体导出还要 NSImageRep 特性）与「浏览…」原生选择框（NSOpenPanel）。
   "NSBitmapImageRep",

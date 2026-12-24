@@ -651,6 +651,26 @@ fn reader_thread(
                     };
                     // 鼠标模式下方向/确认/音量就地接管，不进手势判定——
                     // 手势要等满双击窗，拿它挪指针会一顿一顿的（S13b：按住连发/松键点/滚轮归 mode.rs）。
+                    // 打字模式（S28b 拍板 B）：八键分流给浮窗虚拟键盘，不注原键——
+                    // 面板已让出焦点，注原键会注进目标 App 的编辑框。
+                    if quickpanel::typing() {
+                        let nav = match button {
+                            RemoteButton::Up => Some("up"),
+                            RemoteButton::Down => Some("down"),
+                            RemoteButton::Left => Some("left"),
+                            RemoteButton::Right => Some("right"),
+                            RemoteButton::Ok => Some("ok"),
+                            RemoteButton::Back | RemoteButton::Menu => {
+                                quickpanel::exit_typing(&app);
+                                None
+                            }
+                            _ => None,
+                        };
+                        if let Some(k) = nav {
+                            quickpanel::typing_key(&app, k);
+                        }
+                        continue;
+                    }
                     if quickpanel::visible(&app) {
                         if let Some(injection) = panel_key(button) {
                             inject::send(&app, injection);
@@ -716,6 +736,9 @@ fn reader_thread(
                     // 掩码都不能留（源仓口径：不留「鼠标自己飘」）。
                     if let Some(bit) = mode::dir_bit(button) {
                         mode::clear_dir(bit);
+                    }
+                    if quickpanel::typing() {
+                        continue; // 打字模式按下已分流，抬起不参与
                     }
                     if quickpanel::visible(&app) && panel_key(button).is_some() {
                         continue; // 按下时已投给面板
