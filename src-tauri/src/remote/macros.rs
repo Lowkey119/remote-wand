@@ -190,13 +190,16 @@ pub fn reorder(ids: &[String]) -> Result<(), String> {
     save(&file)
 }
 
-/// 引用计数：默认表、各专属表、全部方案里只要有 `{"kind":"macro","id":…}` 就算被引用。
+/// 引用计数：默认表、各专属表、全部方案、**快速面板**里引用了这条就返回 true。
+/// 两种引用形状判据不同，一处兼容：映射侧是动作本体 `{"kind":"macro","id":…}`，
+/// 面板侧是 `{"macro":"<id>"}`（`QpItem` 没有 `kind` 字段，形状由四字段推断）。
 fn referenced(id: &str) -> bool {
     fn has(v: &serde_json::Value, id: &str) -> bool {
         match v {
             serde_json::Value::Object(m) => {
                 m.get("kind").and_then(|k| k.as_str()) == Some("macro")
                     && m.get("id").and_then(|i| i.as_str()) == Some(id)
+                    || m.get("macro").and_then(|i| i.as_str()) == Some(id)
                     || m.values().any(|x| has(x, id))
             }
             serde_json::Value::Array(a) => a.iter().any(|x| has(x, id)),
@@ -206,7 +209,9 @@ fn referenced(id: &str) -> bool {
     let Some(root) = mapping::dir() else {
         return false;
     };
-    let mut paths = vec![root.join("mapping.json")];
+    // 面板条目也存宏引用：不扫 quickpanel.json，删掉「只被面板引用」的宏会成功，
+    // 面板里留个死条目，运行期才报「找不到动作」（源仓 count_references 同口径含面板表）。
+    let mut paths = vec![root.join("mapping.json"), root.join("quickpanel.json")];
     for sub in ["tables", "schemes"] {
         let Ok(rd) = std::fs::read_dir(root.join(sub)) else {
             continue;
@@ -217,10 +222,13 @@ fn referenced(id: &str) -> bool {
         );
     }
     paths.iter().any(|p| {
-        std::fs::read_to_string(p)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-            .is_some_and(|v| has(&v, id))
+        let Ok(raw) = std::fs::read_to_string(p) else {
+            return false;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return false;
+        };
+        has(&v, id)
     })
 }
 
@@ -284,5 +292,61 @@ mod tests {
         let raw = r#"{"formatVersion":1,"macros":{"m1":{"id":"m1","name":"测试","stop_on_error":true,"steps":[{"type":"delay","ms":300}],"order":0}}}"#;
         let f: MacroFile = serde_json::from_str(raw).expect("形状要能读");
         assert_eq!(f.macros["m1"].steps, vec![Step::Delay { ms: 300 }]);
+    }
+
+    /// 端到端：被快速面板引用的宏删不掉（源仓 count_references 同口径含面板表）。
+    /// `referenced()` 读真实 `HOME`，无注入口子，故用真 HOME 下的真文件验完整链路：
+    /// 建一条宏 → 写一份引用它的 quickpanel.json → delete 必须报错 → 撤掉引用后能删。
+    /// 验的是 `delete → referenced → 扫到 quickpanel.json → 认出 {"macro":…}` 整条链，
+    /// 不是判据抄本（抄本测试做过变异验证：改掉生产代码它照样绿，等于没有）。
+    #[test]
+    fn delete_blocked_while_quickpanel_references_it() {
+        let Some(root) = mapping::dir() else {
+            eprintln!("拿不到配置目录，跳过");
+            return;
+        };
+        let qp_path = root.join("quickpanel.json");
+        let backup = std::fs::read(&qp_path).ok();
+        let id = new_id();
+        let m = Macro {
+            id: id.clone(),
+            name: "面板引用测试".into(),
+            stop_on_error: false,
+            steps: vec![Step::Action {
+                action: Action::Text { text: "x".into() },
+            }],
+            order: 0,
+        };
+        upsert(m).expect("建宏要成功");
+
+        // 造一份只被面板引用的配置：条目形状与 quickpanel::QpItem 一致（只有 macro 字段）。
+        std::fs::create_dir_all(&root).ok();
+        let qp_with_ref = serde_json::json!({
+            "tabs": [{"key": "chars", "label": "常用", "type": "chars",
+                      "items": [{"macro": id}]}]
+        })
+        .to_string();
+        std::fs::write(&qp_path, qp_with_ref).expect("写 quickpanel.json 要成功");
+
+        let err = delete(&id).expect_err("被面板引用的宏不该删得掉");
+        assert!(err.contains("引用"), "报错要说清是被引用：{err}");
+
+        // 撤掉引用后能删（证明上面拦的是引用、不是别的）。
+        let qp_empty = serde_json::json!({
+            "tabs": [{"key": "chars", "label": "常用", "type": "chars", "items": []}]
+        })
+        .to_string();
+        std::fs::write(&qp_path, qp_empty).ok();
+        delete(&id).expect("没有引用了就该删得掉");
+
+        // 恢复用户原有面板配置（测试不许留痕）。
+        match backup {
+            Some(raw) => {
+                std::fs::write(&qp_path, raw).ok();
+            }
+            None => {
+                std::fs::remove_file(&qp_path).ok();
+            }
+        }
     }
 }

@@ -780,7 +780,7 @@ export default function App() {
             <div className="md:col-span-2">
               <Section
                 title="遥控器设置"
-                sub="三个可自定义全局快捷键 + 快速面板自动隐藏；回车或失焦即提交，组合被占用时后端回人话错并保留旧键"
+                sub="四个可自定义全局快捷键 + 快速面板自动隐藏；回车或失焦即提交，组合被占用时后端回人话错并保留旧键"
               >
                 <div className="flex max-w-[560px] flex-col gap-2">
                   {HOTKEY_ROWS.map(([key, label]) => (

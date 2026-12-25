@@ -1,11 +1,12 @@
 //! 遥控器全局快捷键与快速面板自动隐藏（S29，源仓 RemoteHotkeysCard 同口径）。
 //!
-//! 三个可自定义全局快捷键（tauri accelerator 串，如 `Alt+Shift+M`）：
-//! 快速面板显隐 / 鼠标模式切换 / 语音按住说话（按下开麦、松开收尾）。
+//! 四个可自定义全局快捷键（tauri accelerator 串，如 `Alt+Shift+M`）：
+//! 快速面板显隐 / 鼠标模式切换 / 语音按住说话（按下开麦、松开收尾）/ 打字模式（S28b）。
 //! 加上快速面板自动隐藏秒数（0 = 不隐藏，上限 300）。落 `hotkeys.json`。
 //!
 //! 与源仓的口径差：源仓第三键是「注入目标组合框」——本仓没有那个功能，
-//! 第三键换成语音按住说话（VoiceChannel 现成的 press/release，复用不另造）。
+//! 第三键换成语音按住说话（VoiceChannel 现成的 press/release，复用不另造），
+//! 第四键是 S28b 加的打字模式。
 //! 占用回退照源仓口径：新键注册失败，旧键原位装回并回人话错。
 
 use crate::remote::mapping;
@@ -113,7 +114,7 @@ pub fn unregister_all(app: &AppHandle) {
     }
 }
 
-/// 按设置注册三个全局快捷键；任一失败就把已注册的原路解掉并回错（不留半套）。
+/// 按设置注册四个全局快捷键；任一失败就把已注册的原路解掉并回错（不留半套）。
 pub fn register_all(
     app: &AppHandle,
     voice: &Arc<VoiceChannel>,

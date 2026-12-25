@@ -8,10 +8,14 @@
 - **计划（唯一口径）**：`docs/plans/2026-12-03-遥控器驱动产品计划.md`。口径冲突以日期最新为准。
   **`docs/` 只留本地、不参与 push**（已进 .gitignore），远端克隆没有此目录属正常。
 - **与 llm-switch 的关系**：只读参考，不引用其代码、不共享构建。llm-switch 本体及其遥控器**原样不动**。
+  - 源仓在 `~/my_prj/llm-switch-code/`（**不是** `~/myllm/`，那个目录本机不存在）。
+  - 它里面还有一个嵌套独立仓 `remote/`（llm-remote，从主仓 v0.2.147 拆出后单独演化），
+    对账时两份都要看——本仓 `docs/迁移对账台账.md` 当初只对的是主仓。
 - **目标应用源码**（开小灶、配映射表时读它们定键位与协议，不猜）：
-  - herdr：`~/myllm/herdr/`（另有 herdr-app 桌面版、herdr-core）
-  - orca：`~/myllm/orca-upstream/`
-  - t3 code：`~/myllm/t3code/`
+  - herdr：`~/my_prj/herdr/`（另有 herdr-app 桌面版、herdr-core）——**本机当前没有这份源码**，
+    键位出处见 `docs/plans/2026-12-04-herdr-深灶调研笔记.md`（读的是活 socket 实测，不是猜）。
+  - orca：`~/my_prj/orca-upstream/`（在）
+  - t3 code：**本机没有这份源码**，口径见 `docs/plans/2026-12-04-t3code-深灶调研笔记.md`。
 
 ## 门禁（每片收尾必须全绿）
 

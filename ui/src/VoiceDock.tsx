@@ -36,6 +36,9 @@ interface VoiceEvent { state?: Snapshot["state"]; error?: string; text?: string;
 interface ImeSource { id: string; name: string }
 
 const LEVELS = 96;
+// 增益上限与后端同口径（`voice.rs` 校验 0…3000%）：前端卡在 1000 会让后端允许的
+// 1000…3000 区间在界面上够不着——1 代遥控器缺省就是 1000%，顶在滑杆末端等于没法再往上调。
+const GAIN_MAX = 3000;
 const STATE_TEXT: Record<Snapshot["state"], string> = {
   idle: "待命",
   listening: "聆听中",
@@ -106,7 +109,7 @@ export function VoiceDock({ onNotice }: { onNotice: (n: Notice) => void }) {
     : 100;
   const setGain = (v: number) => {
     if (!settings) return;
-    const clamped = Math.min(1000, Math.max(0, Math.round(v)));
+    const clamped = Math.min(GAIN_MAX, Math.max(0, Math.round(v)));
     patch({
       ...settings,
       gain: clamped,
@@ -192,7 +195,7 @@ export function VoiceDock({ onNotice }: { onNotice: (n: Notice) => void }) {
           <label className="flex items-center gap-2 text-[12px]">
             <span className="shrink-0 text-muted">增益</span>
             <input
-              type="range" min={0} max={1000} step={10} value={gain}
+              type="range" min={0} max={GAIN_MAX} step={10} value={gain}
               onChange={(e) => setGain(Number(e.target.value))}
               aria-label="输出增益（百分比）"
               className="min-w-0 flex-1 accent-accent"

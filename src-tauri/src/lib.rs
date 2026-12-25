@@ -577,7 +577,7 @@ pub fn run() {
             // 前台一换就换表（计划必做 2）：先读一次当前前台，别让页面开局空白。
             state.apply_front(remote::front::frontmost(), Some(&handle));
             remote::front::watch(move |front| state.apply_front(front, Some(&handle)));
-            // 全局快捷键（S29）：三个可自定义（面板/鼠标/语音），读 hotkeys.json；
+            // 全局快捷键（S29）：四个可自定义（面板/鼠标/语音/打字），读 hotkeys.json；
             // 注册失败只 warn 不挡启动——组合可能被别的工具占用，遥控器八键照常用。
             let voice = app
                 .state::<std::sync::Arc<remote::voice::VoiceChannel>>()

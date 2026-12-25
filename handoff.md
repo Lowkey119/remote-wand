@@ -2,9 +2,13 @@
 
 > 给下一个会话的你：这是唯一状态入口。计划见 `docs/plans/`，队列见 `docs/plans/队列.md`，提交历史见 `git log`。
 
-- 更新时间：2026-12-24
-- 当前版本：**v0.1.34**（S30 补迁提示词注入方式与最近历史）；**队列已清空、移植计划收口、对账漏折项清零**（2026-12-24 覆盖审计 + 逐文件对账台账均干净）。**统一推已完成**：origin（gitee `lowkey110/remote-wand`）main `4e46364` + 全 34 个 tag（ls-remote 复核、config 零 token 残留、临时 token 已删）；凭证走 168 机器（ubuntu168）`~/.bashrc` 的 GITEE_TOKEN。`github` 远端无可用凭证（168 的 token 对 github 实测 401），**github 远端留不留待用户拍板**。
-- 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test / ui build / ui lint）。
+- 更新时间：2026-12-25
+- 当前版本：**v0.1.34**（S30 补迁提示词注入方式与最近历史）；**队列已清空、移植计划收口**（2026-12-24 覆盖审计「计划必做项 → 队列行」干净）。**统一推已完成**：origin（gitee）、github、hub 三远端 main 均 `329c62d` + 全 34 个 tag（逐个 ls-remote 复核）。
+  - **github 推不动的真根因不是凭证**：`~/.gitconfig` 里全局 `http.version=HTTP/1.1` 让 git 连 github.com 卡在 TLS/HTTP 协商上 75 秒超时（curl 直连同一 URL 0.42 秒返 200，DNS 与 443 端口都通）。解法：`git -c http.version=HTTP/2 push github main --tags`。该配置对 gitee 无影响，**别为了 github 去改全局配置**，按次覆盖即可。历史记载的「168 token 对 github 401」是另一件事，与本次推送无关。
+  - **⚠️ 2026-12-25 独立复核推翻了「对账漏折项清零」**：同日两份独立对账（UI 面 + 后端命令面）逐文件重核，查出 23 项源仓有、本仓无、且 docs 无拍板依据的缺口。明细见 `docs/迁移对账台账-缺口补录.md`（已修 3 项、未修 20 项、原台账笔误 3 处）。队列已加 `F2` 行承接。
+  - 2026-12-25 已修三项真缺陷：① 删宏的引用守卫漏扫 `quickpanel.json` 且判据不认面板侧形状（`macros.rs::referenced()`，配端到端测试 + 变异验证）；② 增益滑杆上限 1000 与后端校验 3000 打架（`VoiceDock.tsx` 提 `GAIN_MAX`）；③ 快捷键文案「三个」实为四个（S28b 加了 typing，4 处统一）。
+  - `AGENTS.md` 的 `~/myllm/*` 源仓路径本机全不存在，已改为实际位置并标明 herdr/t3code 本机无源码。
+- 门禁 `bash scripts/gates.sh` 全绿（fmt / clippy / cargo test 108 / ui build / ui lint）。**注意**：`ui/node_modules` 缺失时 `tsc: command not found` 会断在 ui build 但脚本照样往下走——门禁对「依赖没装」是静默半绿的，跑前先确认 `ui/node_modules` 在。
 - 2026-12-05 补记：**S17 已落地**——独占优先（先过输入监控权限门）/共享回退（powermap 动态禁绑键）+ 未绑键 kVK/系统键回注 + RepeatGate 连发 + 被占说破。本机 BLE 遥控器 seize 报 0xE00002C1 privilege violation，实际走共享主路；真机手感/连发/电源键仍待用户按一次确认。语音键在 S12 前无原生等价，独占下不动作并日志说破。
 - 2026-12-22 补记（**mygoal 口径：每切片仅本地提交，计划完成后统一提交推送**）：收敛了 12-09 遗留的 S21/S22/S23/S12 主体代码（`e5828b1`，门禁全绿，未推）；补齐 S21「可搜索动作列表弹层」（`KeyMapPanel.tsx` 槽位搜索按钮 + portal 弹层 + Enter 绑首条 + 自定义动作入口，impeccable detect 零告警，门禁全绿）。S16 因本机缺 `~/myllm/herdr`、`~/myllm/t3code` 源码标 `blocked` 沉底。
 - 2026-12-22 补记二：**S22 已落地**（`41efd0e`，本地未推）——设置态/运行态切换 + Esc 退出、槽位冲突纪律（占用/同宏/同快捷键红闪 900ms，前端预检 + `mapping::find_conflict` 落盘整份拒绝，新增回归测试）；混合协议下「直存动作自动迁移」无对象可迁，已在计划文档就地标注口径。S23 进行中：浮窗位置尺寸记忆 + 全局快捷键 Alt+Shift+P 唤起（口径对齐 llm-switch promptfloat 默认值）。
